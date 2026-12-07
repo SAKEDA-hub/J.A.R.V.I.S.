@@ -40,18 +40,31 @@ start_daemon_bg() {
     return 1
 }
 
+ensure_ui_bin() {
+    if [[ ! -x "$UI_BIN" ]]; then
+        "$ROOT/ui/bin/build"
+    fi
+}
+
 case "$MODE" in
     all)
         start_daemon_bg || true
-        if [[ ! -x "$UI_BIN" ]]; then
-            "$ROOT/ui/bin/build"
-        fi
+        ensure_ui_bin
         exec "$UI_BIN"
         ;;
+    fullscreen)
+        start_daemon_bg || true
+        ensure_ui_bin
+        exec "$UI_BIN" --fullscreen
+        ;;
+    detach)
+        start_daemon_bg || true
+        ensure_ui_bin
+        nohup "$UI_BIN" >/dev/null 2>&1 </dev/null &
+        disown || true
+        ;;
     ui)
-        if [[ ! -x "$UI_BIN" ]]; then
-            "$ROOT/ui/bin/build"
-        fi
+        ensure_ui_bin
         exec "$UI_BIN"
         ;;
     daemon)
@@ -70,7 +83,7 @@ case "$MODE" in
         fi
         ;;
     *)
-        echo "Использование: $0 [all|ui|daemon|stop|status]"
+        echo "Использование: $0 [all|fullscreen|detach|ui|daemon|stop|status]"
         exit 1
         ;;
 esac

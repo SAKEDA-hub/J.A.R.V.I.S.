@@ -65,5 +65,6 @@ router:
 ui:
   theme_preset: "stark_cyan"          # stark_cyan | stark_gold | emerald_hud | omarchy_live
   reactor_intensity: 0.85             # 0.2..1.0
+  start_fullscreen: false
   compact_mode: false
   start_minimized: false

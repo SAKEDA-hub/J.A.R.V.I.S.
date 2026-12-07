@@ -30,13 +30,24 @@ echo "[3/4] Компилирую нативное Qt6 Quick приложение
 chmod +x "$ROOT/ui/bin/build" "$ROOT/scripts/jarvis" "$ROOT/scripts/jarvis-ctl" "$ROOT/scripts/uninstall.sh"
 "$ROOT/ui/bin/build"
 
-echo "[4/4] Проверяю локальный .env..."
+echo "[4/5] Проверяю локальный .env..."
 if [[ ! -f "$ROOT/.env" ]]; then
     cp "$ROOT/.env.example" "$ROOT/.env"
     chmod 600 "$ROOT/.env"
 fi
 
+echo "[5/5] Регистрирую ярлык J.A.R.V.I.S. Studio в пользовательском меню приложений (без sudo)..."
+APP_DIR="$HOME/.local/share/applications"
+ICON_DIR="$HOME/.local/share/icons/hicolor/scalable/apps"
+mkdir -p "$APP_DIR" "$ICON_DIR"
+cp "$ROOT/ui/src/jarvis-studio.svg" "$ICON_DIR/jarvis-studio.svg"
+sed "s|__ROOT__|$ROOT|g" "$ROOT/config/jarvis-studio.desktop.template" > "$APP_DIR/jarvis-studio.desktop"
+chmod 644 "$APP_DIR/jarvis-studio.desktop"
+if command -v update-desktop-database >/dev/null 2>&1; then
+    update-desktop-database "$APP_DIR" >/dev/null 2>&1 || true
+fi
+
 echo ""
 echo "Готово! J.A.R.V.I.S. установлен строго внутри: $ROOT"
-echo "Запуск:  $ROOT/scripts/jarvis"
-echo "Совет:   API-ключи можно вписать прямо внутри окна J.A.R.V.I.S. Studio -> «ИИ и Голос»."
+echo "Открывай из лаунчера Omarchy (Super + Space -> J.A.R.V.I.S. Studio) без терминала!"
+echo "На весь экран: кнопка в окне или клавиша F11."

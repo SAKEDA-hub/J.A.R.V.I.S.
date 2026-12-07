@@ -3,6 +3,7 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QIcon>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickStyle>
@@ -33,6 +34,7 @@ int main(int argc, char *argv[]) {
     app.setApplicationDisplayName("J.A.R.V.I.S. Studio");
     app.setApplicationVersion("0.1.0");
     app.setDesktopFileName("jarvis-studio");
+    app.setWindowIcon(QIcon(":/jarvis-studio.svg"));
 
     QQuickStyle::setStyle("Material");
 
@@ -43,8 +45,10 @@ int main(int argc, char *argv[]) {
     QObject::connect(&bridge, &JarvisBridge::themePresetSynced, &theme, &Theme::setPreset);
 
     QQmlApplicationEngine engine;
+    const bool cliFullscreen = app.arguments().contains("--fullscreen");
     engine.rootContext()->setContextProperty("theme", &theme);
     engine.rootContext()->setContextProperty("jarvis", &bridge);
+    engine.rootContext()->setContextProperty("cliFullscreen", cliFullscreen);
     engine.load(QUrl("qrc:/Main.qml"));
     if (engine.rootObjects().isEmpty())
         return 1;

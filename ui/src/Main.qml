@@ -19,8 +19,43 @@ ApplicationWindow {
     Material.roundedScale: Math.min(12, theme.radius)
 
     property int currentTab: 0
+    property bool isFullscreen: win.visibility === Window.FullScreen
+    property bool fullscreenSynced: false
+
+    function toggleFullscreen() {
+        if (win.visibility === Window.FullScreen)
+            win.showNormal()
+        else
+            win.showFullScreen()
+    }
+
+    Component.onCompleted: {
+        if (cliFullscreen)
+            win.showFullScreen()
+    }
+
+    Connections {
+        target: jarvis
+        function onSettingsChanged() {
+            if (!win.fullscreenSynced && jarvis.config && jarvis.config.ui) {
+                win.fullscreenSynced = true
+                if (cliFullscreen || jarvis.config.ui.start_fullscreen === true)
+                    win.showFullScreen()
+            }
+        }
+    }
 
     // Global Keyboard Shortcuts
+    Shortcut {
+        sequence: "F11"
+        context: Qt.ApplicationShortcut
+        onActivated: win.toggleFullscreen()
+    }
+    Shortcut {
+        sequence: "Alt+Return"
+        context: Qt.ApplicationShortcut
+        onActivated: win.toggleFullscreen()
+    }
     Shortcut {
         sequence: "Space"
         context: Qt.ApplicationShortcut
@@ -163,6 +198,18 @@ ApplicationWindow {
                 }
 
                 Item { Layout.fillHeight: true }
+
+                // Window Mode Controls (Fullscreen F11)
+                Button {
+                    Layout.fillWidth: true
+                    implicitHeight: 34
+                    text: win.isFullscreen ? "✕ Оконный режим (F11)" : "⛶ На весь экран (F11)"
+                    Material.background: theme.bgCardAlt
+                    Material.foreground: theme.accent
+                    Material.roundedScale: Math.min(8, theme.radius)
+                    font.pixelSize: 11
+                    onClicked: win.toggleFullscreen()
+                }
 
                 // Daemon Status Footer
                 Rectangle {

@@ -34,7 +34,8 @@ ScrollView {
             },
             ui: {
                 theme_preset: theme.preset,
-                reactor_intensity: Number(reactorSlider.value.toFixed(2))
+                reactor_intensity: Number(reactorSlider.value.toFixed(2)),
+                start_fullscreen: fullscreenStartToggle.checked
             }
         })
     }
@@ -158,6 +159,12 @@ ScrollView {
                         id: sfxToggle
                         text: "HUD-звуки"
                         checked: root.cfgGet("general", "sound_effects", true)
+                        Material.accent: theme.accent
+                    }
+                    CheckBox {
+                        id: fullscreenStartToggle
+                        text: "Открывать на весь экран"
+                        checked: root.cfgGet("ui", "start_fullscreen", false)
                         Material.accent: theme.accent
                     }
                 }

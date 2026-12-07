@@ -8,5 +8,6 @@
         <file>VoiceAiView.qml</file>
         <file>TasksConsoleView.qml</file>
         <file>CustomizeView.qml</file>
+        <file>jarvis-studio.svg</file>
     </qresource>
 </RCC>

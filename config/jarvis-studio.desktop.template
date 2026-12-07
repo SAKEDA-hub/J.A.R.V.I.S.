@@ -1,0 +1,22 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=J.A.R.V.I.S. Studio
+GenericName=Voice AI Assistant
+Comment=Нативный голосовой ИИ-ассистент J.A.R.V.I.S. для Omarchy Linux
+Exec=__ROOT__/scripts/jarvis
+Icon=jarvis-studio
+Terminal=false
+Categories=Utility;Development;
+Keywords=jarvis;ai;voice;assistant;джарвис;голос;
+StartupNotify=true
+StartupWMClass=jarvis-studio
+Actions=Fullscreen;PushToTalk;
+
+[Desktop Action Fullscreen]
+Name=Открыть на весь экран
+Exec=__ROOT__/scripts/jarvis fullscreen
+
+[Desktop Action PushToTalk]
+Name=Голосовая команда (Push-to-Talk)
+Exec=__ROOT__/scripts/jarvis-ctl ptt

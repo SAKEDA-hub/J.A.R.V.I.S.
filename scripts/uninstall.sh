@@ -12,14 +12,17 @@ UNIT_FILE="$HOME/.config/systemd/user/jarvis.service"
 echo "[1/3] Останавливаю Jarvis Core..."
 "$ROOT/scripts/jarvis-ctl" stop >/dev/null 2>&1 || true
 
-echo "[2/3] Проверяю пользовательский systemd --user сервис..."
+echo "[2/3] Удаляю пользовательские ярлыки и systemd --user сервис (если были установлены)..."
 if [[ -f "$UNIT_FILE" ]]; then
     systemctl --user disable --now jarvis.service >/dev/null 2>&1 || true
     rm -f "$UNIT_FILE"
     systemctl --user daemon-reload >/dev/null 2>&1 || true
     echo "Удалён сервис: $UNIT_FILE"
-else
-    echo "Сервис systemd --user не был установлен."
+fi
+rm -f "$HOME/.local/share/applications/jarvis-studio.desktop"
+rm -f "$HOME/.local/share/icons/hicolor/scalable/apps/jarvis-studio.svg"
+if command -v update-desktop-database >/dev/null 2>&1; then
+    update-desktop-database "$HOME/.local/share/applications" >/dev/null 2>&1 || true
 fi
 
 echo "[3/3] Очистка завершена."
