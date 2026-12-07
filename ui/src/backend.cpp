@@ -265,7 +265,15 @@ void JarvisBridge::startDaemon() {
         showToast("Не найдено окружение .venv — запустите scripts/install.sh");
         return;
     }
-    const bool ok = QProcess::startDetached(pythonBin, {"-m", "jarvis.core.daemon"}, m_projectRoot);
+    QProcess proc;
+    proc.setProgram(pythonBin);
+    proc.setArguments({"-m", "jarvis.core.daemon"});
+    proc.setWorkingDirectory(m_projectRoot);
+    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+    env.insert("PYTHONPATH", m_projectRoot);
+    env.insert("JARVIS_ROOT", m_projectRoot);
+    proc.setProcessEnvironment(env);
+    const bool ok = proc.startDetached();
     showToast(ok ? "Запускаю Jarvis Core..." : "Не удалось запустить Jarvis Core.");
 }
 

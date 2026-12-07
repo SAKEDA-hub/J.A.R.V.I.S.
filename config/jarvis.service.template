@@ -9,6 +9,7 @@ ExecStart=%h/jarvis-assistant/.venv/bin/python -m jarvis.core.daemon
 Restart=on-failure
 RestartSec=3
 Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONPATH=%h/jarvis-assistant
 
 [Install]
 WantedBy=default.target

@@ -238,6 +238,7 @@ class JarvisDaemon:
                     return
             except Exception as exc:
                 await self.state.add_log("ERROR", "voice", str(exc))
+                await self.state.add_transcript("assistant", f"Голосовой ввод недоступен: {exc}", tier="ERROR")
                 await self.state.set_state(JarvisState.ERROR, f"Ошибка голоса: {exc}")
                 await asyncio.sleep(1.5)
                 await self.state.set_state(JarvisState.IDLE, "Готов к работе, сэр.")

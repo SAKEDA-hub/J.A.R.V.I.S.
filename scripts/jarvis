@@ -7,47 +7,70 @@ UI_BIN="$ROOT/ui/build/jarvis-ui"
 IPC_SOCK="$ROOT/runtime/jarvis.ipc"
 MODE="${1:-all}"
 
+export PYTHONPATH="$ROOT${PYTHONPATH:+:$PYTHONPATH}"
+export JARVIS_ROOT="$ROOT"
+
 if [[ ! -x "$VENV_PY" ]]; then
     echo "Ошибка: .venv не найден. Запустите сначала: $ROOT/scripts/install.sh" >&2
     exit 1
 fi
 
+is_daemon_alive() {
+    [[ -S "$IPC_SOCK" ]] && "$VENV_PY" -m jarvis.desktop_client.ctl status >/dev/null 2>&1
+}
+
 start_daemon_bg() {
-    if [[ -S "$IPC_SOCK" ]] && "$VENV_PY" -m jarvis.desktop_client.ctl status >/dev/null 2>&1; then
+    if is_daemon_alive; then
         return 0
     fi
     mkdir -p "$ROOT/logs" "$ROOT/runtime"
-    nohup "$VENV_PY" -m jarvis.core.daemon >>"$ROOT/logs/daemon.log" 2>&1 &
-    for _ in $(seq 1 25); do
-        [[ -S "$IPC_SOCK" ]] && break
+    rm -f "$IPC_SOCK"
+    (
+        cd "$ROOT"
+        nohup "$VENV_PY" -m jarvis.core.daemon >>"$ROOT/logs/daemon.log" 2>&1 </dev/null &
+    )
+    for _ in $(seq 1 40); do
+        if is_daemon_alive; then
+            return 0
+        fi
         sleep 0.15
     done
+    echo "Предупреждение: Jarvis Core не ответил за 6 секунд. Последние строки logs/daemon.log:" >&2
+    tail -n 20 "$ROOT/logs/daemon.log" >&2 || true
+    return 1
 }
 
 case "$MODE" in
     all)
-        start_daemon_bg
+        start_daemon_bg || true
         if [[ ! -x "$UI_BIN" ]]; then
             "$ROOT/ui/bin/build"
         fi
-        export JARVIS_ROOT="$ROOT"
         exec "$UI_BIN"
         ;;
     ui)
         if [[ ! -x "$UI_BIN" ]]; then
             "$ROOT/ui/bin/build"
         fi
-        export JARVIS_ROOT="$ROOT"
         exec "$UI_BIN"
         ;;
     daemon)
+        cd "$ROOT"
         exec "$VENV_PY" -m jarvis.core.daemon
         ;;
     stop)
         exec "$VENV_PY" -m jarvis.desktop_client.ctl stop
         ;;
+    status)
+        if is_daemon_alive; then
+            echo "Jarvis Core запущен ($IPC_SOCK)"
+        else
+            echo "Jarvis Core не запущен"
+            exit 1
+        fi
+        ;;
     *)
-        echo "Использование: $0 [all|ui|daemon|stop]"
+        echo "Использование: $0 [all|ui|daemon|stop|status]"
         exit 1
         ;;
 esac

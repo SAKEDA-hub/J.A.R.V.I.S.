@@ -250,6 +250,7 @@ ScrollView {
                         id: micSelect
                         Layout.fillWidth: true
                         model: (jarvis.audioDevices || []).map(d => d.name)
+                        currentIndex: Math.max(0, model.indexOf(root.cfgGet("voice", "input_device", "default")))
                     }
                     Text {
                         text: "Пауза VAD: " + vadSilence.value.toFixed(1) + " с"
@@ -308,8 +309,8 @@ ScrollView {
                     font.letterSpacing: 1.4
                 }
 
-                function badge(k) {
-                    const info = jarvis.secrets ? jarvis.secrets[k] : null
+                function badge(secretsObj, k) {
+                    const info = secretsObj ? secretsObj[k] : null
                     return (info && info.configured) ? ("Настроен " + info.preview) : "Не задан"
                 }
 
@@ -319,14 +320,14 @@ ScrollView {
                     columnSpacing: 12
                     rowSpacing: 8
 
-                    TextField { id: kGemini; Layout.fillWidth: true; echoMode: TextInput.Password; placeholderText: "GEMINI_API_KEY (" + keysCol.badge("GEMINI_API_KEY") + ")"; color: theme.textPrimary }
-                    TextField { id: kElevenKey; Layout.fillWidth: true; echoMode: TextInput.Password; placeholderText: "ELEVENLABS_API_KEY (" + keysCol.badge("ELEVENLABS_API_KEY") + ")"; color: theme.textPrimary }
-                    TextField { id: kElevenVoice; Layout.fillWidth: true; placeholderText: "ELEVENLABS_VOICE_ID (" + keysCol.badge("ELEVENLABS_VOICE_ID") + ")"; color: theme.textPrimary }
-                    TextField { id: kOpenAi; Layout.fillWidth: true; echoMode: TextInput.Password; placeholderText: "OPENAI_API_KEY (" + keysCol.badge("OPENAI_API_KEY") + ")"; color: theme.textPrimary }
-                    TextField { id: kAnthropic; Layout.fillWidth: true; echoMode: TextInput.Password; placeholderText: "ANTHROPIC_API_KEY (" + keysCol.badge("ANTHROPIC_API_KEY") + ")"; color: theme.textPrimary }
-                    TextField { id: kDeepseek; Layout.fillWidth: true; echoMode: TextInput.Password; placeholderText: "DEEPSEEK_API_KEY (" + keysCol.badge("DEEPSEEK_API_KEY") + ")"; color: theme.textPrimary }
-                    TextField { id: kGroq; Layout.fillWidth: true; echoMode: TextInput.Password; placeholderText: "GROQ_API_KEY (" + keysCol.badge("GROQ_API_KEY") + ")"; color: theme.textPrimary }
-                    TextField { id: kOllama; Layout.fillWidth: true; placeholderText: "OLLAMA_BASE_URL (" + keysCol.badge("OLLAMA_BASE_URL") + ")"; color: theme.textPrimary }
+                    TextField { id: kGemini; Layout.fillWidth: true; echoMode: TextInput.Password; placeholderText: "GEMINI_API_KEY (" + keysCol.badge(jarvis.secrets, "GEMINI_API_KEY") + ")"; color: theme.textPrimary }
+                    TextField { id: kElevenKey; Layout.fillWidth: true; echoMode: TextInput.Password; placeholderText: "ELEVENLABS_API_KEY (" + keysCol.badge(jarvis.secrets, "ELEVENLABS_API_KEY") + ")"; color: theme.textPrimary }
+                    TextField { id: kElevenVoice; Layout.fillWidth: true; placeholderText: "ELEVENLABS_VOICE_ID (" + keysCol.badge(jarvis.secrets, "ELEVENLABS_VOICE_ID") + ")"; color: theme.textPrimary }
+                    TextField { id: kOpenAi; Layout.fillWidth: true; echoMode: TextInput.Password; placeholderText: "OPENAI_API_KEY (" + keysCol.badge(jarvis.secrets, "OPENAI_API_KEY") + ")"; color: theme.textPrimary }
+                    TextField { id: kAnthropic; Layout.fillWidth: true; echoMode: TextInput.Password; placeholderText: "ANTHROPIC_API_KEY (" + keysCol.badge(jarvis.secrets, "ANTHROPIC_API_KEY") + ")"; color: theme.textPrimary }
+                    TextField { id: kDeepseek; Layout.fillWidth: true; echoMode: TextInput.Password; placeholderText: "DEEPSEEK_API_KEY (" + keysCol.badge(jarvis.secrets, "DEEPSEEK_API_KEY") + ")"; color: theme.textPrimary }
+                    TextField { id: kGroq; Layout.fillWidth: true; echoMode: TextInput.Password; placeholderText: "GROQ_API_KEY (" + keysCol.badge(jarvis.secrets, "GROQ_API_KEY") + ")"; color: theme.textPrimary }
+                    TextField { id: kOllama; Layout.fillWidth: true; placeholderText: "OLLAMA_BASE_URL (" + keysCol.badge(jarvis.secrets, "OLLAMA_BASE_URL") + ")"; color: theme.textPrimary }
                 }
 
                 Button {

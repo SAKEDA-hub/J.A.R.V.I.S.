@@ -19,6 +19,7 @@ fi
 echo "[2/4] Устанавливаю Python-зависимости строго в .venv..."
 "$ROOT/.venv/bin/pip" install --upgrade pip
 "$ROOT/.venv/bin/pip" install -r "$ROOT/requirements.txt"
+"$ROOT/.venv/bin/python" -c "import pathlib, site; p = pathlib.Path(site.getsitepackages()[0]) / 'jarvis_assistant.pth'; p.write_text('$ROOT\n', encoding='utf-8')"
 
 if [[ "${1:-}" == "--with-local-stt" ]]; then
     echo "[2b] Устанавливаю локальный faster-whisper (0 токенов STT)..."
