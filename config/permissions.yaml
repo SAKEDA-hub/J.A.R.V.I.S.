@@ -1,0 +1,141 @@
+# ==============================================================================
+# J.A.R.V.I.S. Security & Permissions Policy
+#
+# Policy Levels:
+#   allow   — Execute immediately (Whitelist / Белый список)
+#   confirm — Ask repeated voice/UI confirmation first (Redlist / Красный список)
+#   deny    — Hard block, never execute
+# ==============================================================================
+
+security:
+  confirmation_timeout_seconds: 25
+  confirm_phrases:
+    - "подтверждаю"
+    - "подтвердить"
+    - "да подтверждаю"
+    - "выполняй"
+    - "разрешаю"
+    - "confirm"
+    - "yes confirm"
+  cancel_phrases:
+    - "отмена"
+    - "отменить"
+    - "не надо"
+    - "стоп"
+    - "нет"
+    - "cancel"
+    - "abort"
+  strict_shell_confirm: true          # Require confirmation for unrecognized shell commands
+
+# Directories where Jarvis can freely read/create/edit project files
+allowed_workspaces:
+  - "~/Work"
+  - "~/Projects"
+  - "~/projects"
+  - "~/jarvis-assistant"
+
+# Paths that are ALWAYS protected (modifications require confirm or are denied)
+protected_paths:
+  - "~/.config/hypr"
+  - "~/.config/omarchy"
+  - "~/.config/waybar"
+  - "~/.ssh"
+  - "/etc"
+  - "/usr"
+  - "/boot"
+  - "/sys"
+  - "/proc"
+
+# Category-level default policies
+categories:
+  media_control: "allow"              # Volume, play/pause, next/prev, brightness
+  window_management: "allow"          # Hyprland workspaces, focus, float, fullscreen
+  close_window: "allow"               # Close active window
+  telemetry: "allow"                  # CPU, RAM, disk, battery, temperature, IP
+  web_search: "allow"                 # Internet search & weather
+  app_launch: "allow"                 # Launching applications in allowed_apps
+  file_read: "allow"                  # Reading files in allowed_workspaces
+  file_write_workspace: "allow"       # Creating/editing files in allowed_workspaces
+  file_delete: "confirm"              # Deleting any file or folder (ALWAYS confirm)
+  file_write_outside: "confirm"       # Writing outside allowed_workspaces
+  git_read: "allow"                   # git status, diff, log, branch
+  git_write: "allow"                  # git add, commit
+  git_push: "confirm"                 # git push (ask before pushing to remote)
+  git_force: "confirm"                # git push --force, git reset --hard
+  dev_server: "allow"                 # Starting local dev servers
+  shell_safe: "allow"                 # Read-only shell inspection commands
+  shell_general: "confirm"            # General/custom shell commands
+  system_lock: "allow"                # Lock screen
+  system_sleep: "confirm"             # Suspend / sleep laptop
+  system_power: "confirm"             # Reboot / shutdown laptop
+  sudo_commands: "confirm"            # Any sudo/privilege escalation
+  system_config_edit: "deny"          # Automatic edits to Omarchy/system configs
+
+# Applications Jarvis is allowed to launch (fully customizable in the UI!)
+allowed_apps:
+  - id: "browser"
+    name: "Браузер"
+    aliases: ["браузер", "хром", "browser", "chromium", "firefox"]
+    command: "xdg-open https://"
+    policy: "allow"
+  - id: "terminal"
+    name: "Терминал"
+    aliases: ["терминал", "консоль", "terminal", "alacritty", "ghostty", "kitty"]
+    command: "xdg-terminal-exec"
+    policy: "allow"
+  - id: "vscode"
+    name: "VS Code"
+    aliases: ["код", "вс код", "vscode", "vs code", "редактор"]
+    command: "code"
+    policy: "allow"
+  - id: "files"
+    name: "Файловый менеджер"
+    aliases: ["файлы", "проводник", "менеджер файлов", "files", "nautilus"]
+    command: "nautilus"
+    policy: "allow"
+  - id: "steam"
+    name: "Steam"
+    aliases: ["стим", "steam"]
+    command: "steam"
+    policy: "allow"
+  - id: "telegram"
+    name: "Telegram"
+    aliases: ["телеграм", "телега", "telegram"]
+    command: "telegram-desktop"
+    policy: "allow"
+  - id: "spotify"
+    name: "Spotify"
+    aliases: ["спотифай", "музыку", "spotify"]
+    command: "spotify"
+    policy: "allow"
+
+# Shell regex patterns that ALWAYS require repeated confirmation (Redlist)
+confirm_patterns:
+  - "\\brm\\b"
+  - "\\brmdir\\b"
+  - "\\bshred\\b"
+  - "\\bsudo\\b"
+  - "\\bdoas\\b"
+  - "\\bsystemctl\\s+(stop|restart|disable|mask|reboot|poweroff)"
+  - "\\breboot\\b"
+  - "\\bpoweroff\\b"
+  - "\\bshutdown\\b"
+  - "git\\s+push.*(--force|-f)"
+  - "git\\s+reset\\s+--hard"
+  - "git\\s+clean\\s+-f"
+  - "\\bkillall\\b"
+  - "\\bpkill\\b"
+  - "\\bpacman\\s+-(R|S|U)"
+  - "\\bchmod\\b"
+  - "\\bchown\\b"
+  - "\\bmv\\s+.*(/etc|/usr|/boot|\\.config)"
+
+# Shell regex patterns that are HARD DENIED (never allowed)
+deny_patterns:
+  - "rm\\s+(-[a-zA-Z]*r[a-zA-Z]*f|-[a-zA-Z]*f[a-zA-Z]*r)\\s+(/|~|\\$HOME)\\s*$"
+  - "\\bmkfs\\b"
+  - "\\bdd\\s+if="
+  - ":(){ :\\|:& };:"
+  - "--break-system-packages"
+  - "curl.*\\|\\s*(bash|sh|zsh)"
+  - "wget.*\\|\\s*(bash|sh|zsh)"

@@ -1,0 +1,69 @@
+# ==============================================================================
+# J.A.R.V.I.S. Assistant — Main Configuration
+# Editable directly here OR live via the native J.A.R.V.I.S. Studio UI.
+# ==============================================================================
+
+general:
+  assistant_name: "J.A.R.V.I.S."
+  language: "ru"                      # ru | en | auto
+  ws_host: "127.0.0.1"
+  ws_port: 8765
+  ipc_socket: "runtime/jarvis.ipc"
+  context_idle_timeout_minutes: 12
+  desktop_notifications: true
+  sound_effects: true
+
+persona:
+  user_title: "сэр"                   # How Jarvis addresses you
+  sarcasm_level: 35                   # 0..100
+  brevity: "concise"                  # ultra_short | concise | detailed
+  custom_system_prompt: ""            # Optional override/addition to default Jarvis prompt
+
+voice:
+  wake_word_enabled: true
+  wake_words:
+    - "джарвис"
+    - "jarvis"
+    - "джарвіс"
+  wake_word_engine: "auto"            # auto | openwakeword | local_vad_stt
+  wake_sensitivity: 0.55              # 0.1..0.95
+  input_device: "default"             # PipeWire/PortAudio input device name or "default"
+  vad_silence_seconds: 1.3            # Seconds of silence to finish an utterance
+  vad_energy_threshold: 0.015         # RMS threshold for speech detection
+  max_record_seconds: 20
+
+stt:
+  provider: "auto"                    # auto | faster_whisper | gemini | openai_whisper
+  whisper_model: "small"              # tiny | base | small | medium (int8 CPU)
+  whisper_compute_type: "int8"
+  language: "ru"
+
+tts:
+  provider: "edge_tts"                # edge_tts | elevenlabs | piper | local_clone
+  edge_voice_ru: "ru-RU-DmitryNeural"
+  edge_voice_en: "en-GB-RyanNeural"
+  rate: "+6%"
+  pitch: "-4Hz"
+  elevenlabs_model: "eleven_multilingual_v2"
+  piper_model_path: ""
+  local_clone_engine: "f5_tts"        # f5_tts | xtts_v2 | fish_speech
+  voice_sample_path: "voice_samples/jarvis.wav"
+
+router:
+  tier0_enabled: true                 # Instant local rules (<0.1s, 0 tokens)
+  tier1_provider: "gemini"            # gemini | openai | deepseek | openrouter | groq | ollama | offline
+  tier1_model: "gemini-2.5-flash"
+  tier2_provider: "claude_cli"        # claude_cli | codex_cli | opencode_cli | gemini | anthropic | deepseek | openai
+  tier2_model: "gemini-2.5-pro"
+  expert_triggers:
+    - "в режиме эксперта"
+    - "режим эксперта"
+    - "экспертный режим"
+    - "expert mode"
+  auto_escalate_coding: true
+
+ui:
+  theme_preset: "stark_cyan"          # stark_cyan | stark_gold | emerald_hud | omarchy_live
+  reactor_intensity: 0.85             # 0.2..1.0
+  compact_mode: false
+  start_minimized: false

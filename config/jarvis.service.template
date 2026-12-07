@@ -1,0 +1,14 @@
+[Unit]
+Description=J.A.R.V.I.S. Native Voice AI Core Daemon
+After=graphical-session.target pipewire.service pipewire-pulse.service
+
+[Service]
+Type=simple
+WorkingDirectory=%h/jarvis-assistant
+ExecStart=%h/jarvis-assistant/.venv/bin/python -m jarvis.core.daemon
+Restart=on-failure
+RestartSec=3
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=default.target

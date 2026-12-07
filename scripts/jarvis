@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+VENV_PY="$ROOT/.venv/bin/python"
+UI_BIN="$ROOT/ui/build/jarvis-ui"
+IPC_SOCK="$ROOT/runtime/jarvis.ipc"
+MODE="${1:-all}"
+
+if [[ ! -x "$VENV_PY" ]]; then
+    echo "Ошибка: .venv не найден. Запустите сначала: $ROOT/scripts/install.sh" >&2
+    exit 1
+fi
+
+start_daemon_bg() {
+    if [[ -S "$IPC_SOCK" ]] && "$VENV_PY" -m jarvis.desktop_client.ctl status >/dev/null 2>&1; then
+        return 0
+    fi
+    mkdir -p "$ROOT/logs" "$ROOT/runtime"
+    nohup "$VENV_PY" -m jarvis.core.daemon >>"$ROOT/logs/daemon.log" 2>&1 &
+    for _ in $(seq 1 25); do
+        [[ -S "$IPC_SOCK" ]] && break
+        sleep 0.15
+    done
+}
+
+case "$MODE" in
+    all)
+        start_daemon_bg
+        if [[ ! -x "$UI_BIN" ]]; then
+            "$ROOT/ui/bin/build"
+        fi
+        export JARVIS_ROOT="$ROOT"
+        exec "$UI_BIN"
+        ;;
+    ui)
+        if [[ ! -x "$UI_BIN" ]]; then
+            "$ROOT/ui/bin/build"
+        fi
+        export JARVIS_ROOT="$ROOT"
+        exec "$UI_BIN"
+        ;;
+    daemon)
+        exec "$VENV_PY" -m jarvis.core.daemon
+        ;;
+    stop)
+        exec "$VENV_PY" -m jarvis.desktop_client.ctl stop
+        ;;
+    *)
+        echo "Использование: $0 [all|ui|daemon|stop]"
+        exit 1
+        ;;
+esac

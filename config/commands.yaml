@@ -1,0 +1,40 @@
+# ==============================================================================
+# J.A.R.V.I.S. Custom Voice Commands & Macros
+# Add your own voice commands here OR in the Studio UI ("Команды и Макросы").
+# ==============================================================================
+
+commands:
+  - id: "work_mode"
+    name: "Рабочий режим"
+    triggers:
+      - "рабочий режим"
+      - "режим работы"
+      - "work mode"
+    action_type: "shell"
+    command: "hyprctl dispatch workspace 2"
+    policy: "allow"
+    response: "Переключаюсь на рабочий воркспейс, сэр."
+    enabled: true
+
+  - id: "screenshot_area"
+    name: "Скриншот области"
+    triggers:
+      - "сделай скриншот"
+      - "скриншот экрана"
+      - "take screenshot"
+    action_type: "shell"
+    command: "mkdir -p ~/Pictures/Screenshots && grim ~/Pictures/Screenshots/jarvis-$(date +%Y%m%d-%H%M%S).png"
+    policy: "allow"
+    response: "Снимок экрана сохранён в папку Изображения, сэр."
+    enabled: true
+
+  - id: "git_quick_status"
+    name: "Статус проекта Джарвис"
+    triggers:
+      - "статус джарвиса"
+      - "статус репозитория"
+    action_type: "shell"
+    command: "git -C ~/jarvis-assistant status -s"
+    policy: "allow"
+    response: "Проверяю статус репозитория, сэр."
+    enabled: true

@@ -1,0 +1,12 @@
+<RCC>
+    <qresource prefix="/">
+        <file>Main.qml</file>
+        <file>ReactorOrb.qml</file>
+        <file>HudView.qml</file>
+        <file>PermissionsView.qml</file>
+        <file>CommandsView.qml</file>
+        <file>VoiceAiView.qml</file>
+        <file>TasksConsoleView.qml</file>
+        <file>CustomizeView.qml</file>
+    </qresource>
+</RCC>
