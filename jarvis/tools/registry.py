@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shlex
 import time
 import uuid
 from dataclasses import dataclass
@@ -38,6 +39,19 @@ class ToolRegistry:
 
     def set_delegate_heavy(self, callback: Callable[[str, str], Awaitable[str]]) -> None:
         self._delegate_heavy = callback
+
+    def is_allowed_app(self, app_name: str) -> bool:
+        """Return whether an exact app name or alias is explicitly listed."""
+        query = app_name.strip().lower()
+        for app in self._safety.perms.get("allowed_apps", []):
+            names = {
+                str(app.get("id", "")).lower(),
+                str(app.get("name", "")).lower(),
+                *(str(alias).lower() for alias in app.get("aliases", [])),
+            }
+            if query in names:
+                return True
+        return False
 
     def llm_schemas(self) -> list[dict[str, Any]]:
         """OpenAI/Gemini-compatible function calling definitions for Tier 1."""
@@ -330,7 +344,12 @@ class ToolRegistry:
             app_name = str(args.get("app_name", "")).strip()
             v, matched_app = self._safety.evaluate_app(app_name)
             cmd = str(matched_app["command"]) if matched_app else app_name
+            if matched_app and matched_app.get("id") == "browser":
+                browser_script = self._cfg.root / "scripts" / "jarvis-browser"
+                cmd = f"bash {shlex.quote(str(browser_script))}"
             display = str(matched_app["name"]) if matched_app else app_name
+            if matched_app and matched_app.get("id") == "browser":
+                display = "Chromium с отдельным профилем J.A.R.V.I.S."
             return await self._guard_and_run(
                 name,
                 f"Запустить приложение «{display}» ({cmd})",
@@ -338,7 +357,7 @@ class ToolRegistry:
                 v.category,
                 v.reason,
                 cmd,
-                lambda: system_tools.launch_detached(cmd),
+                lambda: system_tools.launch_detached(cmd, display_name=display),
             )
 
         if name == "system_power":

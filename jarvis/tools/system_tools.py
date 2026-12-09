@@ -145,7 +145,7 @@ async def hyprland_dispatch(dispatcher: str, arg: str = "") -> str:
     return "Выполнено в Hyprland."
 
 
-async def launch_detached(command: str) -> str:
+async def launch_detached(command: str, display_name: str = "") -> str:
     """Launch a desktop application detached from the daemon process group."""
     parts = shlex.split(command)
     if not parts:
@@ -159,7 +159,7 @@ async def launch_detached(command: str) -> str:
         stderr=asyncio.subprocess.DEVNULL,
         start_new_session=True,
     )
-    return f"Запустил {binary}."
+    return f"Запустил {display_name or binary}."
 
 
 async def send_desktop_notification(

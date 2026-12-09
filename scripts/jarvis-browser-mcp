@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+data_root="${XDG_DATA_HOME:-${HOME}/.local/share}"
+profile_dir="${data_root}/jarvis/browser-profile"
+output_dir="${profile_dir}/downloads"
+mkdir -p "$output_dir"
+chmod 700 "$profile_dir"
+
+args=(--yes @playwright/mcp@latest --browser chromium --user-data-dir "$profile_dir" --output-dir "$output_dir")
+chromium_path="${PLAYWRIGHT_CHROMIUM_PATH:-}"
+if [[ -z "$chromium_path" ]]; then
+  for candidate in chromium chromium-browser google-chrome google-chrome-stable; do
+    if command -v "$candidate" >/dev/null 2>&1; then
+      chromium_path="$(command -v "$candidate")"
+      break
+    fi
+  done
+fi
+
+if [[ -n "$chromium_path" ]]; then
+  args+=(--executable-path "$chromium_path")
+fi
+
+exec npx "${args[@]}" "$@"

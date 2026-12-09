@@ -198,8 +198,9 @@ class Tier0Rules:
         app_match = re.match(r"^(?:открой|открыть|запусти|запустить|open|launch)\s+(.+)$", low)
         if app_match:
             target_app = app_match.group(1).strip()
-            outcome = await self._tools.execute("launch_app", {"app_name": target_app})
-            return Tier0Match(True, outcome.message, outcome.requires_confirmation)
+            if self._tools.is_allowed_app(target_app):
+                outcome = await self._tools.execute("launch_app", {"app_name": target_app})
+                return Tier0Match(True, outcome.message, outcome.requires_confirmation)
 
         # 10. Weather shortcut
         weather_match = re.match(r"^(?:какая\s+)?погода(?:\s+в\s+(.+))?$", low)

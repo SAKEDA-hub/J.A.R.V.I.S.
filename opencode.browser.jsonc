@@ -1,0 +1,40 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "timeout": {
+      "startup": 60000,
+      "execution": 120000
+    },
+    "servers": {
+      "playwright": {
+        "type": "local",
+        "command": [
+          "bash",
+          "-c",
+          "exec \"${JARVIS_ROOT:?J.A.R.V.I.S. root is missing}/scripts/jarvis-browser-mcp\""
+        ],
+        "codemode": false,
+        "timeout": {
+          "startup": 60000,
+          "execution": 120000
+        }
+      }
+    }
+  },
+  "agents": {
+    "browser_operator": {
+      "description": "Оператор видимого браузера для сайтов и сервисов по прямому запросу пользователя.",
+      "mode": "primary",
+      "model": "openai/gpt-6-luna-fast",
+      "permissions": [
+        { "action": "*", "resource": "*", "effect": "deny" },
+        { "action": "playwright_*", "resource": "*", "effect": "allow" },
+        { "action": "playwright_browser_run_code_unsafe", "resource": "*", "effect": "deny" },
+        { "action": "playwright_browser_evaluate", "resource": "*", "effect": "deny" },
+        { "action": "playwright_browser_file_upload", "resource": "*", "effect": "deny" },
+        { "action": "playwright_browser_drop", "resource": "*", "effect": "deny" },
+        { "action": "playwright_browser_network_request", "resource": "*", "effect": "deny" }
+      ]
+    }
+  }
+}

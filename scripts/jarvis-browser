@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+data_root="${XDG_DATA_HOME:-${HOME}/.local/share}"
+profile_dir="${data_root}/jarvis/browser-profile"
+mkdir -p "$profile_dir"
+chmod 700 "$profile_dir"
+
+if [[ -e "$profile_dir/SingletonLock" || -L "$profile_dir/SingletonLock" ]]; then
+  echo "Профиль J.A.R.V.I.S. Browser уже открыт."
+  exit 0
+fi
+
+browser_bin="${PLAYWRIGHT_CHROMIUM_PATH:-}"
+if [[ -z "$browser_bin" ]]; then
+  for candidate in chromium chromium-browser google-chrome google-chrome-stable; do
+    if command -v "$candidate" >/dev/null 2>&1; then
+      browser_bin="$(command -v "$candidate")"
+      break
+    fi
+  done
+fi
+
+if [[ -z "$browser_bin" ]]; then
+  echo "Chromium не найден. Установите Chromium или задайте PLAYWRIGHT_CHROMIUM_PATH." >&2
+  exit 127
+fi
+
+exec "$browser_bin" \
+  --user-data-dir="$profile_dir" \
+  --no-first-run \
+  --no-default-browser-check \
+  about:blank
