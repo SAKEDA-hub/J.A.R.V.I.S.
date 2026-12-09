@@ -7,10 +7,22 @@
 #include <QJsonDocument>
 #include <QProcess>
 
+namespace {
+QString socketPathForRoot(const QString &projectRoot) {
+    const QString configured = qEnvironmentVariable("JARVIS_IPC_SOCKET");
+    if (!configured.isEmpty())
+        return configured;
+    const QString runtimeDir = qEnvironmentVariable("XDG_RUNTIME_DIR");
+    if (!runtimeDir.isEmpty())
+        return QDir(runtimeDir).filePath("jarvis.ipc");
+    return QDir(projectRoot).filePath("runtime/jarvis.ipc");
+}
+}
+
 JarvisBridge::JarvisBridge(const QString &projectRoot, QObject *parent)
     : QObject(parent),
       m_projectRoot(projectRoot),
-      m_socketPath(projectRoot + "/runtime/jarvis.ipc") {
+      m_socketPath(socketPathForRoot(projectRoot)) {
     connect(&m_socket, &QLocalSocket::connected, this, [this] {
         m_connected = true;
         m_statusMessage = "Подключено к Jarvis Core.";

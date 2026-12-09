@@ -187,10 +187,16 @@ class ConfigManager:
         atomic_write_text(path, dumped)
 
     def resolve_path(self, raw_path: str) -> Path:
-        p = Path(os.path.expanduser(raw_path))
+        p = Path(os.path.expandvars(os.path.expanduser(raw_path)))
         if not p.is_absolute():
             p = self.root / p
         return p.resolve()
+
+    def ipc_socket_path(self) -> Path:
+        raw_path = os.environ.get("JARVIS_IPC_SOCKET") or str(
+            self.config.get("general", {}).get("ipc_socket", "runtime/jarvis.ipc")
+        )
+        return self.resolve_path(raw_path)
 
     def snapshot(self) -> dict[str, Any]:
         return {

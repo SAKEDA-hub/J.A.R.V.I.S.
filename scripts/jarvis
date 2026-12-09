@@ -4,7 +4,6 @@ set -euo pipefail
 ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 VENV_PY="$ROOT/.venv/bin/python"
 UI_BIN="$ROOT/ui/build/jarvis-ui"
-IPC_SOCK="$ROOT/runtime/jarvis.ipc"
 MODE="${1:-all}"
 
 export PYTHONPATH="$ROOT${PYTHONPATH:+:$PYTHONPATH}"
@@ -15,8 +14,10 @@ if [[ ! -x "$VENV_PY" ]]; then
     exit 1
 fi
 
+export JARVIS_IPC_SOCKET="$($VENV_PY -c 'from jarvis.core.config_manager import ConfigManager; print(ConfigManager().ipc_socket_path())')"
+
 is_daemon_alive() {
-    [[ -S "$IPC_SOCK" ]] && "$VENV_PY" -m jarvis.desktop_client.ctl status >/dev/null 2>&1
+    "$VENV_PY" -m jarvis.desktop_client.ctl status >/dev/null 2>&1
 }
 
 start_daemon_bg() {
@@ -24,7 +25,6 @@ start_daemon_bg() {
         return 0
     fi
     mkdir -p "$ROOT/logs" "$ROOT/runtime"
-    rm -f "$IPC_SOCK"
     (
         cd "$ROOT"
         nohup "$VENV_PY" -m jarvis.core.daemon >>"$ROOT/logs/daemon.log" 2>&1 </dev/null &
@@ -76,7 +76,7 @@ case "$MODE" in
         ;;
     status)
         if is_daemon_alive; then
-            echo "Jarvis Core запущен ($IPC_SOCK)"
+            echo "Jarvis Core запущен ($JARVIS_IPC_SOCKET)"
         else
             echo "Jarvis Core не запущен"
             exit 1

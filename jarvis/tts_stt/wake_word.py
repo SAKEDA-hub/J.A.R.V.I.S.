@@ -180,7 +180,7 @@ class WakeWordListener:
                 elif triggered:
                     buf.append(chunk)
                     quiet_chunks += 1
-                    if quiet_chunks >= 7 or len(buf) >= 35:  # ~0.7s silence or 3.5s max burst
+                    if quiet_chunks >= 5 or len(buf) >= 35:  # ~0.5s silence or 3.5s max burst
                         break
 
         if not buf or len(buf) < 4:

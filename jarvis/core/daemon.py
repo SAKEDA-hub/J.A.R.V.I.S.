@@ -59,9 +59,7 @@ class JarvisDaemon:
         self._ipc_server: asyncio.AbstractServer | None = None
         self._ws_server: Any = None
         self._bg_loops: list[asyncio.Task[Any]] = []
-        self._ipc_path = self.cfg.resolve_path(
-            str(self.cfg.config.get("general", {}).get("ipc_socket", "runtime/jarvis.ipc"))
-        )
+        self._ipc_path = self.cfg.ipc_socket_path()
 
     def full_snapshot(self) -> dict[str, Any]:
         return {
@@ -73,8 +71,13 @@ class JarvisDaemon:
             "capabilities": {
                 "local_whisper": self.stt.has_local_whisper(),
                 "ipc_socket": str(self._ipc_path),
-                "ws_url": f"ws://{self.cfg.config.get('general', {}).get('ws_host', '127.0.0.1')}:"
-                f"{self.cfg.config.get('general', {}).get('ws_port', 8765)}",
+                "ws_enabled": bool(self.cfg.config.get("general", {}).get("ws_enabled", False)),
+                "ws_url": (
+                    f"ws://{self.cfg.config.get('general', {}).get('ws_host', '127.0.0.1')}:"
+                    f"{self.cfg.config.get('general', {}).get('ws_port', 8765)}"
+                    if self.cfg.config.get("general", {}).get("ws_enabled", False)
+                    else ""
+                ),
             },
         }
 
@@ -91,13 +94,14 @@ class JarvisDaemon:
         os.chmod(self._ipc_path, 0o600)
 
         general = self.cfg.config.get("general", {})
-        ws_host = str(general.get("ws_host", "127.0.0.1"))
-        ws_port = int(general.get("ws_port", 8765))
-        try:
-            self._ws_server = await websockets.serve(self._handle_ws_client, ws_host, ws_port)
-            await self.state.add_log("INFO", "core", f"WebSocket bridge listening on ws://{ws_host}:{ws_port}")
-        except OSError as exc:
-            await self.state.add_log("WARN", "core", f"WebSocket port {ws_port} busy: {exc}")
+        if general.get("ws_enabled", False):
+            ws_host = str(general.get("ws_host", "127.0.0.1"))
+            ws_port = int(general.get("ws_port", 8765))
+            try:
+                self._ws_server = await websockets.serve(self._handle_ws_client, ws_host, ws_port)
+                await self.state.add_log("WARN", "core", "WebSocket bridge enabled without client authentication.")
+            except OSError as exc:
+                await self.state.add_log("WARN", "core", f"WebSocket port {ws_port} busy: {exc}")
 
         self.state.wake_word_active = bool(self.cfg.config.get("voice", {}).get("wake_word_enabled", True))
         await self.state.add_log("INFO", "core", f"Unix IPC listening on {self._ipc_path}")
@@ -107,9 +111,19 @@ class JarvisDaemon:
             asyncio.create_task(self._confirmation_watcher_loop()),
         ]
         if self._enable_audio_loops:
+            if self.stt.has_local_whisper():
+                self._bg_loops.append(asyncio.create_task(self._preload_local_stt()))
             self.wake_listener.start()
 
         await self.state.set_state(JarvisState.IDLE, "Все системы в норме, сэр.")
+
+    async def _preload_local_stt(self) -> None:
+        await self.state.add_log("INFO", "voice", "Загружаю локальную модель распознавания речи…")
+        try:
+            if await self.stt.preload_local_model():
+                await self.state.add_log("INFO", "voice", "Локальная модель распознавания готова.")
+        except Exception as exc:
+            await self.state.add_log("WARN", "voice", f"Не удалось заранее загрузить Whisper: {exc}")
 
     async def stop(self) -> None:
         self._stop_event.set()

@@ -23,7 +23,7 @@ echo "[2/4] Устанавливаю Python-зависимости строго 
 
 if [[ "${1:-}" == "--with-local-stt" ]]; then
     echo "[2b] Устанавливаю локальный faster-whisper (0 токенов STT)..."
-    "$ROOT/.venv/bin/pip" install faster-whisper
+    "$ROOT/.venv/bin/pip" install faster-whisper 'av<19'
 fi
 
 echo "[3/4] Компилирую нативное Qt6 Quick приложение (jarvis-ui)..."

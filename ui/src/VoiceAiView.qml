@@ -21,6 +21,7 @@ ScrollView {
                 tier1_model: t1Model.text.trim(),
                 tier2_provider: t2Prov.currentText,
                 tier2_model: t2Model.text.trim(),
+                opencode_workspace: opencodeWorkspace.text.trim(),
                 auto_escalate_coding: autoEscalate.checked
             },
             stt: {
@@ -111,14 +112,14 @@ ScrollView {
                     ComboBox {
                         id: t1Prov
                         Layout.fillWidth: true
-                        model: ["gemini", "openai", "deepseek", "openrouter", "groq", "ollama", "offline"]
-                        currentIndex: Math.max(0, model.indexOf(root.cfgGet("router", "tier1_provider", "gemini")))
+                        model: ["opencode_cli", "gemini", "openai", "deepseek", "openrouter", "groq", "ollama", "offline"]
+                        currentIndex: Math.max(0, model.indexOf(root.cfgGet("router", "tier1_provider", "opencode_cli")))
                     }
                     TextField {
                         id: t1Model
                         Layout.fillWidth: true
-                        placeholderText: "Модель Уровня 1 (быстрый мозг)"
-                        text: root.cfgGet("router", "tier1_model", "gemini-2.5-flash")
+                        placeholderText: "Модель Уровня 1 (provider/model, необязательно)"
+                        text: root.cfgGet("router", "tier1_model", "")
                         color: theme.textPrimary
                     }
 
@@ -126,13 +127,22 @@ ScrollView {
                         id: t2Prov
                         Layout.fillWidth: true
                         model: ["claude_cli", "codex_cli", "opencode_cli", "gemini", "anthropic", "deepseek", "openai"]
-                        currentIndex: Math.max(0, model.indexOf(root.cfgGet("router", "tier2_provider", "claude_cli")))
+                        currentIndex: Math.max(0, model.indexOf(root.cfgGet("router", "tier2_provider", "opencode_cli")))
                     }
                     TextField {
                         id: t2Model
                         Layout.fillWidth: true
                         placeholderText: "Модель Уровня 2 (если выбран API)"
                         text: root.cfgGet("router", "tier2_model", "gemini-2.5-pro")
+                        color: theme.textPrimary
+                    }
+
+                    TextField {
+                        id: opencodeWorkspace
+                        Layout.fillWidth: true
+                        Layout.columnSpan: 2
+                        placeholderText: "Папка проекта для OpenCode (например ~/Work/my-project)"
+                        text: root.cfgGet("router", "opencode_workspace", "")
                         color: theme.textPrimary
                     }
                 }
@@ -185,7 +195,7 @@ ScrollView {
                         id: whisperSize
                         Layout.fillWidth: true
                         model: ["tiny", "base", "small", "medium"]
-                        currentIndex: Math.max(0, model.indexOf(root.cfgGet("stt", "whisper_model", "small")))
+                        currentIndex: Math.max(0, model.indexOf(root.cfgGet("stt", "whisper_model", "tiny")))
                     }
                     ComboBox {
                         id: sttLang
@@ -260,7 +270,7 @@ ScrollView {
                     Slider {
                         id: vadSilence
                         from: 0.6; to: 3.0; stepSize: 0.1
-                        value: root.cfgGet("voice", "vad_silence_seconds", 1.3)
+                        value: root.cfgGet("voice", "vad_silence_seconds", 0.6)
                         Material.accent: theme.accent
                     }
                 }

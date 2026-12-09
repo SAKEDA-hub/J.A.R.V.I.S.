@@ -48,7 +48,7 @@ def main(argv: list[str] | None = None) -> int:
 
     args = parser.parse_args(argv)
     cfg = ConfigManager()
-    sock = cfg.resolve_path(str(cfg.config.get("general", {}).get("ipc_socket", "runtime/jarvis.ipc")))
+    sock = cfg.ipc_socket_path()
     if not sock.exists():
         print("J.A.R.V.I.S. Core не запущен. Запустите: ~/jarvis-assistant/scripts/jarvis", file=sys.stderr)
         return 1

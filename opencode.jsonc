@@ -1,0 +1,107 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "default_agent": "jarvis",
+  "permissions": [
+    { "action": "external_directory", "resource": "*", "effect": "deny" },
+    { "action": "read", "resource": ".env*", "effect": "deny" },
+    { "action": "edit", "resource": ".env*", "effect": "deny" },
+    { "action": "read", "resource": "**/.env*", "effect": "deny" },
+    { "action": "edit", "resource": "**/.env*", "effect": "deny" },
+    { "action": "shell", "resource": "sudo*", "effect": "deny" },
+    { "action": "shell", "resource": "doas*", "effect": "deny" },
+    { "action": "shell", "resource": "rm*", "effect": "deny" },
+    { "action": "shell", "resource": "rmdir*", "effect": "deny" },
+    { "action": "shell", "resource": "shred*", "effect": "deny" },
+    { "action": "shell", "resource": "dd*", "effect": "deny" },
+    { "action": "shell", "resource": "mkfs*", "effect": "deny" },
+    { "action": "shell", "resource": "chmod*", "effect": "deny" },
+    { "action": "shell", "resource": "chown*", "effect": "deny" },
+    { "action": "shell", "resource": "git push*", "effect": "deny" },
+    { "action": "shell", "resource": "git commit*", "effect": "deny" },
+    { "action": "shell", "resource": "git reset --hard*", "effect": "deny" },
+    { "action": "shell", "resource": "git clean*", "effect": "deny" },
+    { "action": "shell", "resource": "curl*", "effect": "deny" },
+    { "action": "shell", "resource": "wget*", "effect": "deny" },
+    { "action": "shell", "resource": "ssh*", "effect": "deny" },
+    { "action": "shell", "resource": "scp*", "effect": "deny" },
+    { "action": "shell", "resource": "rsync*", "effect": "deny" },
+    { "action": "shell", "resource": "systemctl*", "effect": "deny" },
+    { "action": "shell", "resource": "reboot*", "effect": "deny" },
+    { "action": "shell", "resource": "shutdown*", "effect": "deny" },
+    { "action": "shell", "resource": "pacman*", "effect": "deny" }
+  ],
+  "agents": {
+    "jarvis": {
+      "description": "Планировщик J.A.R.V.I.S.: планирует задачу, раздаёт работу агентам, организует ревью и проверки.",
+      "mode": "primary",
+      "model": "openai/gpt-6-astra",
+      "permissions": [
+        { "action": "subagent", "resource": "*", "effect": "deny" },
+        { "action": "subagent", "resource": "implementer", "effect": "allow" },
+        { "action": "subagent", "resource": "reviewer", "effect": "allow" },
+        { "action": "subagent", "resource": "tester", "effect": "allow" }
+      ]
+    },
+    "voice_answer": {
+      "description": "Кратко отвечает голосом и читает разрешённый проект только для фактов.",
+      "mode": "primary",
+      "model": "openai/gpt-6-luna-fast",
+      "permissions": [
+        { "action": "*", "resource": "*", "effect": "deny" },
+        { "action": "read", "resource": "*", "effect": "allow" },
+        { "action": "glob", "resource": "*", "effect": "allow" },
+        { "action": "grep", "resource": "*", "effect": "allow" },
+        { "action": "shell", "resource": "git status*", "effect": "allow" },
+        { "action": "shell", "resource": "git diff*", "effect": "allow" },
+        { "action": "shell", "resource": "git log*", "effect": "allow" },
+        { "action": "shell", "resource": "git branch*", "effect": "allow" },
+        { "action": "read", "resource": "**/.env*", "effect": "deny" },
+        { "action": "read", "resource": ".env*", "effect": "deny" },
+        { "action": "edit", "resource": "**/.env*", "effect": "deny" }
+      ]
+    },
+    "implementer": {
+      "description": "Выполняет одну конкретную часть согласованного плана в рабочей папке.",
+      "mode": "subagent",
+      "model": "openai/gpt-6-sol"
+    },
+    "reviewer": {
+      "description": "Независимо проверяет изменения и сообщает только конкретные дефекты.",
+      "mode": "subagent",
+      "model": "openai/gpt-6.1-sol",
+      "permissions": [
+        { "action": "edit", "resource": "*", "effect": "deny" },
+        { "action": "shell", "resource": "*", "effect": "deny" },
+        { "action": "shell", "resource": "git status*", "effect": "allow" },
+        { "action": "shell", "resource": "git diff*", "effect": "allow" },
+        { "action": "shell", "resource": "git log*", "effect": "allow" },
+        { "action": "read", "resource": "**/.env*", "effect": "deny" },
+        { "action": "read", "resource": ".env*", "effect": "deny" }
+      ]
+    },
+    "tester": {
+      "description": "Запускает существующие проверки и сообщает результаты, не редактируя код.",
+      "mode": "subagent",
+      "model": "openai/gpt-6-luna",
+      "permissions": [
+        { "action": "*", "resource": "*", "effect": "deny" },
+        { "action": "read", "resource": "*", "effect": "allow" },
+        { "action": "glob", "resource": "*", "effect": "allow" },
+        { "action": "grep", "resource": "*", "effect": "allow" },
+        { "action": "shell", "resource": "pytest*", "effect": "allow" },
+        { "action": "shell", "resource": "python -m pytest*", "effect": "allow" },
+        { "action": "shell", "resource": "python3 -m pytest*", "effect": "allow" },
+        { "action": "shell", "resource": "npm test*", "effect": "allow" },
+        { "action": "shell", "resource": "npm run test*", "effect": "allow" },
+        { "action": "shell", "resource": "pnpm test*", "effect": "allow" },
+        { "action": "shell", "resource": "bun test*", "effect": "allow" },
+        { "action": "shell", "resource": "cargo test*", "effect": "allow" },
+        { "action": "shell", "resource": "go test*", "effect": "allow" },
+        { "action": "shell", "resource": "make test*", "effect": "allow" },
+        { "action": "shell", "resource": "git status*", "effect": "allow" },
+        { "action": "shell", "resource": "git diff*", "effect": "allow" },
+        { "action": "read", "resource": "**/.env*", "effect": "deny" }
+      ]
+    }
+  }
+}

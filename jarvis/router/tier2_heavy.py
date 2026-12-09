@@ -13,6 +13,7 @@ import httpx
 
 from jarvis.core.config_manager import ConfigManager
 from jarvis.core.state import BackgroundTaskRecord, RuntimeState
+from jarvis.router.opencode_client import resolve_opencode_workspace, run_opencode
 
 
 class Tier2HeavyEngine:
@@ -101,11 +102,22 @@ class Tier2HeavyEngine:
             self._state.task_handles.pop(record.id, None)
 
     async def _run_cli_agent(self, record: BackgroundTaskRecord, provider: str) -> str:
+        if provider == "opencode_cli":
+            workspace = resolve_opencode_workspace(self._cfg)
+            record.logs.append(f"OpenCode: оркестратор запущен в {workspace}...")
+            await self._state.update_task(record)
+            return await run_opencode(
+                self._cfg,
+                agent="jarvis",
+                prompt=record.prompt,
+                title=f"J.A.R.V.I.S.: {record.title}",
+                timeout_seconds=3600,
+            )
+
         cwd = self._default_workspace()
         cli_map: dict[str, list[str]] = {
             "claude_cli": ["claude", "-p", record.prompt],
             "codex_cli": ["codex", "exec", record.prompt],
-            "opencode_cli": ["opencode", "run", record.prompt],
             "gemini_cli": ["gemini", "-p", record.prompt],
             "aider_cli": ["aider", "--message", record.prompt, "--yes-always"],
         }

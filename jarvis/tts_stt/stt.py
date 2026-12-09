@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import tempfile
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -19,7 +20,8 @@ class STTEngine:
     def __init__(self, config_manager: ConfigManager) -> None:
         self._cfg = config_manager
         self._whisper_model: Any = None
-        self._loaded_model_name: str = ""
+        self._loaded_model_key: tuple[str, str] | None = None
+        self._model_lock = threading.Lock()
 
     def has_local_whisper(self) -> bool:
         try:
@@ -29,20 +31,36 @@ class STTEngine:
             return False
 
     def _ensure_whisper(self, model_size: str, compute_type: str) -> Any:
-        if self._whisper_model is not None and self._loaded_model_name == model_size:
-            return self._whisper_model
-        from faster_whisper import WhisperModel
+        with self._model_lock:
+            key = (model_size, compute_type)
+            if self._whisper_model is not None and self._loaded_model_key == key:
+                return self._whisper_model
+            from faster_whisper import WhisperModel
 
-        download_root = str(self._cfg.models_dir / "whisper")
-        Path(download_root).mkdir(parents=True, exist_ok=True)
-        self._whisper_model = WhisperModel(
-            model_size,
-            device="cpu",
-            compute_type=compute_type,
-            download_root=download_root,
+            download_root = str(self._cfg.models_dir / "whisper")
+            Path(download_root).mkdir(parents=True, exist_ok=True)
+            self._whisper_model = WhisperModel(
+                model_size,
+                device="cpu",
+                compute_type=compute_type,
+                download_root=download_root,
+            )
+            self._loaded_model_key = key
+            return self._whisper_model
+
+    async def preload_local_model(self) -> bool:
+        """Load the configured local model in the background before the first utterance."""
+        stt_cfg = self._cfg.config.get("stt", {})
+        if str(stt_cfg.get("provider", "auto")).lower() not in ("auto", "faster_whisper"):
+            return False
+        if not self.has_local_whisper():
+            return False
+        await asyncio.to_thread(
+            self._ensure_whisper,
+            str(stt_cfg.get("whisper_model", "tiny")),
+            str(stt_cfg.get("whisper_compute_type", "int8")),
         )
-        self._loaded_model_name = model_size
-        return self._whisper_model
+        return True
 
     async def transcribe(self, wav_bytes: bytes) -> str:
         if not wav_bytes:
@@ -54,7 +72,7 @@ class STTEngine:
         if provider in ("auto", "faster_whisper") and self.has_local_whisper():
             return await self._transcribe_faster_whisper(
                 wav_bytes,
-                model_size=str(stt_cfg.get("whisper_model", "small")),
+                model_size=str(stt_cfg.get("whisper_model", "tiny")),
                 compute_type=str(stt_cfg.get("whisper_compute_type", "int8")),
                 language=language,
             )

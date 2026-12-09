@@ -73,7 +73,25 @@ class Tier0Rules:
                 reply = custom_resp or outcome.message
                 return Tier0Match(True, reply, False)
 
-        # 2. Time & Date
+        # 2. Greetings should be instant and must not invoke a remote model.
+        greeting_text = re.sub(r"[^\w\s]", " ", low, flags=re.UNICODE)
+        greeting_text = re.sub(r"\b(?:джарвис|чарвис|жарвис|джаркас|жаркас|jarvis)\b", " ", greeting_text)
+        greeting_text = re.sub(r"\s+", " ", greeting_text).strip()
+        if greeting_text in {
+            "привет",
+            "здравствуй",
+            "здравствуйте",
+            "доброе утро",
+            "добрый день",
+            "добрый вечер",
+            "хай",
+            "hello",
+            "hi",
+            "hey",
+        }:
+            return Tier0Match(True, f"Привет, {title}. Слушаю.")
+
+        # 3. Time & Date
         if any(p in low for p in ("который час", "сколько времени", "текущее время", "what time")):
             now = dt.datetime.now()
             return Tier0Match(True, f"Сейчас {now.strftime('%H:%M')}, {title}.")
