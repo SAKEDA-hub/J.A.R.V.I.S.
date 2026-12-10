@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import json
 import re
+import shlex
 import time
 import uuid
 from dataclasses import dataclass
@@ -43,6 +44,19 @@ class ToolRegistry:
 
     def set_delegate_heavy(self, callback: Callable[[str, str], Awaitable[str]]) -> None:
         self._delegate_heavy = callback
+
+    def is_allowed_app(self, app_name: str) -> bool:
+        """Return whether an exact app name or alias is explicitly listed."""
+        query = app_name.strip().lower()
+        for app in self._safety.perms.get("allowed_apps", []):
+            names = {
+                str(app.get("id", "")).lower(),
+                str(app.get("name", "")).lower(),
+                *(str(alias).lower() for alias in app.get("aliases", [])),
+            }
+            if query in names:
+                return True
+        return False
 
     def llm_schemas(self) -> list[dict[str, Any]]:
         """OpenAI/Gemini-compatible function calling definitions for Tier 1."""
@@ -442,6 +456,14 @@ class ToolRegistry:
             if matched_app:
                 cmd = str(matched_app["command"])
                 display = str(matched_app["name"])
+                if (
+                    matched_app.get("id") == "browser"
+                    and str(self._cfg.config.get("router", {}).get("tier1_provider", "")).lower() == "opencode_cli"
+                ):
+                    browser_script = self._cfg.root / "scripts" / "jarvis-browser"
+                    if browser_script.exists():
+                        cmd = f"bash {shlex.quote(str(browser_script))}"
+                        display = "Chromium с отдельным профилем J.A.R.V.I.S."
             else:
                 resolved = system_tools.resolve_app_command(app_name)
                 if resolved:
@@ -459,7 +481,7 @@ class ToolRegistry:
                 v.category,
                 v.reason,
                 f"{cmd} [ws={workspace}]" if workspace else cmd,
-                lambda: system_tools.launch_detached(cmd, workspace=workspace),
+                lambda: system_tools.launch_detached(cmd, workspace=workspace, display_name=display),
             )
 
         if name == "open_url":

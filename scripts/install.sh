@@ -27,7 +27,7 @@ if [[ "${1:-}" == "--with-local-stt" ]]; then
 fi
 
 echo "[3/4] Компилирую нативное Qt6 Quick приложение (jarvis-ui)..."
-chmod +x "$ROOT/ui/bin/build" "$ROOT/scripts/jarvis" "$ROOT/scripts/jarvis-ctl" "$ROOT/scripts/uninstall.sh"
+chmod +x "$ROOT/ui/bin/build" "$ROOT/scripts/jarvis" "$ROOT/scripts/jarvis-ctl" "$ROOT/scripts/jarvis-browser" "$ROOT/scripts/jarvis-browser-mcp" "$ROOT/scripts/uninstall.sh"
 "$ROOT/ui/bin/build"
 
 echo "[4/5] Проверяю локальный .env..."

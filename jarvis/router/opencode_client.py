@@ -36,6 +36,11 @@ def resolve_opencode_workspace(cfg: ConfigManager) -> Path:
     )
 
 
+def _jarvis_browser_profile() -> Path:
+    data_root = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
+    return data_root / "jarvis" / "browser-profile"
+
+
 async def run_opencode(
     cfg: ConfigManager,
     *,
@@ -50,7 +55,14 @@ async def run_opencode(
     if not executable:
         raise RuntimeError("OpenCode CLI не найден. Установите его и проверьте PATH.")
 
-    workspace = resolve_opencode_workspace(cfg)
+    # Browser-only sessions do not need the user's project workspace. Keep
+    # their filesystem and shell permissions denied and run them from the app.
+    workspace = cfg.root if agent == "browser_operator" else resolve_opencode_workspace(cfg)
+    if agent == "browser_operator" and os.path.lexists(_jarvis_browser_profile() / "SingletonLock"):
+        raise RuntimeError(
+            "Сначала закройте окно «J.A.R.V.I.S. Browser», затем повторите запрос. "
+            "Аккаунты и куки останутся в отдельном профиле."
+        )
     # Keep a private server so this call uses J.A.R.V.I.S.'s agent config, and
     # request machine-readable output so CLI diagnostics are never spoken.
     args = [executable, "run", "--standalone", "--format", "json", "--agent", agent, "--title", title[:72]]
@@ -59,8 +71,10 @@ async def run_opencode(
     args.append(prompt)
 
     env = os.environ.copy()
-    env["OPENCODE_CONFIG"] = str(cfg.root / "opencode.jsonc")
+    config_name = "opencode.browser.jsonc" if agent == "browser_operator" else "opencode.jsonc"
+    env["OPENCODE_CONFIG"] = str(cfg.root / config_name)
     env["OPENCODE_CONFIG_DIR"] = str(cfg.root / ".opencode")
+    env["JARVIS_ROOT"] = str(cfg.root)
 
     process = await asyncio.create_subprocess_exec(
         *args,

@@ -405,7 +405,7 @@ async def _prepare_workspace(workspace: str) -> str:
     return target
 
 
-async def launch_detached(command: str, workspace: str = "") -> str:
+async def launch_detached(command: str, workspace: str = "", display_name: str = "") -> str:
     """Launch a desktop application detached from the daemon process group, optionally on a separate workspace."""
     resolved = resolve_app_command(command) or command.strip()
     parts = shlex.split(resolved)
@@ -421,7 +421,7 @@ async def launch_detached(command: str, workspace: str = "") -> str:
         stderr=asyncio.subprocess.DEVNULL,
         start_new_session=True,
     )
-    return f"Запустил {binary}" + (f" на рабочем столе {ws_used}." if ws_used else ".")
+    return f"Запустил {display_name or binary}" + (f" на рабочем столе {ws_used}." if ws_used else ".")
 
 
 async def open_url(url: str = "", search_query: str = "", workspace: str = "") -> str:
