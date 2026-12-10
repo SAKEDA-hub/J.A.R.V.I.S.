@@ -33,6 +33,8 @@ allowed_workspaces:
   - "~/Projects"
   - "~/projects"
   - "~/jarvis-assistant"
+  - "~/Downloads"
+  - "~/Documents"
 
 # Paths that are ALWAYS protected (modifications require confirm or are denied)
 protected_paths:
@@ -54,6 +56,9 @@ categories:
   telemetry: "allow"                  # CPU, RAM, disk, battery, temperature, IP
   web_search: "allow"                 # Internet search & weather
   app_launch: "allow"                 # Launching applications in allowed_apps
+  input_control: "allow"              # Typing dictated text & key shortcuts into active window
+  mouse_control: "allow"              # Cursor movement, clicks, and scrolling on screen
+  screen_vision: "allow"              # Capturing screen to locate UI elements to click
   file_read: "allow"                  # Reading files in allowed_workspaces
   file_write_workspace: "allow"       # Creating/editing files in allowed_workspaces
   file_delete: "confirm"              # Deleting any file or folder (ALWAYS confirm)
@@ -64,7 +69,7 @@ categories:
   git_force: "confirm"                # git push --force, git reset --hard
   dev_server: "allow"                 # Starting local dev servers
   shell_safe: "allow"                 # Read-only shell inspection commands
-  shell_general: "confirm"            # General/custom shell commands
+  shell_general: "allow"              # General/custom shell commands
   system_lock: "allow"                # Lock screen
   system_sleep: "confirm"             # Suspend / sleep laptop
   system_power: "confirm"             # Reboot / shutdown laptop
@@ -75,18 +80,28 @@ categories:
 allowed_apps:
   - id: "browser"
     name: "Браузер"
-    aliases: ["браузер", "хром", "browser", "chromium", "firefox"]
-    command: "xdg-open https://"
+    aliases: ["браузер", "хром", "хромиум", "browser", "chromium", "chrome"]
+    command: "chromium"
+    policy: "allow"
+  - id: "firefox"
+    name: "Firefox"
+    aliases: ["фаерфокс", "файрфокс", "лиса", "firefox"]
+    command: "firefox"
     policy: "allow"
   - id: "terminal"
     name: "Терминал"
-    aliases: ["терминал", "консоль", "terminal", "alacritty", "ghostty", "kitty"]
+    aliases: ["терминал", "консоль", "terminal", "alacritty", "ghostty", "kitty", "foot"]
     command: "xdg-terminal-exec"
     policy: "allow"
   - id: "vscode"
     name: "VS Code"
     aliases: ["код", "вс код", "vscode", "vs code", "редактор"]
     command: "code"
+    policy: "allow"
+  - id: "obsidian"
+    name: "Obsidian"
+    aliases: ["обсидиан", "obsidian", "заметки"]
+    command: "obsidian"
     policy: "allow"
   - id: "files"
     name: "Файловый менеджер"
@@ -100,8 +115,13 @@ allowed_apps:
     policy: "allow"
   - id: "telegram"
     name: "Telegram"
-    aliases: ["телеграм", "телега", "telegram"]
-    command: "telegram-desktop"
+    aliases: ["телеграм", "телега", "телеграмм", "telegram"]
+    command: "Telegram"
+    policy: "allow"
+  - id: "discord"
+    name: "Discord"
+    aliases: ["дискорд", "discord"]
+    command: "omarchy-launch-webapp https://discord.com/channels/@me"
     policy: "allow"
   - id: "spotify"
     name: "Spotify"

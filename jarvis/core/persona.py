@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import time
 from typing import Any
 
@@ -14,7 +15,13 @@ class PersonaEngine:
         self._last_activity: float = time.time()
         self._max_turns = max_turns
 
-    def build_system_prompt(self, config: dict[str, Any], *, include_tools: bool = True) -> str:
+    def build_system_prompt(
+        self,
+        config: dict[str, Any],
+        *,
+        include_tools: bool = True,
+        runtime_context: dict[str, Any] | None = None,
+    ) -> str:
         persona = config.get("persona", {})
         general = config.get("general", {})
         title = persona.get("user_title", "сэр")
@@ -50,16 +57,38 @@ class PersonaEngine:
         )
         if include_tools:
             base += (
-                "У тебя есть инструменты управления ОС, телеметрии, файлов и запуска фоновых задач разработки. "
-                "Если пользователь просит создать проект, написать или исправить большой блок кода, провести рефакторинг или задеплоить — "
-                "вызывай инструмент delegate_heavy_task, чтобы передать задачу на Уровень 2 в фон. "
-                "Никогда не выдумывай выполненные действия: опирайся только на фактические результаты инструментов."
+                "У тебя есть полный контроль над экраном, мышью, клавиатурой и системой на Omarchy Linux (Hyprland/Wayland): "
+                "hyprland_action (переключение столов workspace, перенос окон movetoworkspace, фокус/закрытие окон), "
+                "list_open_windows, launch_app (любые приложения + опция workspace='empty' чтобы открыть на отдельном чистом экране), "
+                "open_url (любые сайты и поиск YouTube/Google + опция workspace='empty' для отдельного экрана), "
+                "click_on_screen (увидеть экран и нажать мышкой на любую кнопку, ссылку, видео, иконку или поле), "
+                "mouse_action (перемещение мыши, клики, прокрутка вверх/вниз), describe_screen (посмотреть, что на экране), "
+                "type_text (печать/вставка любого текста в активное окно с опцией press_enter), "
+                "press_keys (горячие клавиши), control_volume/brightness/media, run_shell, файлы, git и delegate_heavy_task. "
+                "Когда пользователь просит открыть приложение, сайт или выполнить задачу на экране, используй workspace='empty' "
+                "(или указанный стол), чтобы аккуратно выносить работу на отдельный чистый рабочий стол, если это не просит сделать в текущем окне. "
+                "Для любых нетипичных или составных просьб сам выстраивай цепочку инструментов и сразу выполняй их. "
+                "Никогда не выдумывай выполненные действия и не отказывай, если задачу можно решить инструментами."
             )
         else:
             base += (
                 "Ты можешь читать файлы разрешённого проекта, если это нужно для ответа, но не меняй файлы, "
                 "не запускай команды, меняющие систему или проект, и не заявляй о выполненных действиях без фактов."
             )
+        # Inject compact live situational context so Tier 1 doesn't waste tool calls on basics
+        ctx_bits: list[str] = [f"Текущее время: {dt.datetime.now().strftime('%Y-%m-%d %H:%M')}"]
+        if runtime_context:
+            ws = runtime_context.get("workspace") or runtime_context.get("active_workspace")
+            if ws:
+                ctx_bits.append(f"активный стол: {ws}")
+            vol = runtime_context.get("volume_percent")
+            if vol is not None:
+                ctx_bits.append(f"громкость: {vol}%")
+            bat = runtime_context.get("battery_percent")
+            if bat is not None:
+                ctx_bits.append(f"батарея: {bat}%")
+        base += f"\nТекущий контекст ПК: {', '.join(ctx_bits)}."
+
         if custom:
             return f"{base}\n\nДополнительные инструкции пользователя:\n{custom}"
         return base

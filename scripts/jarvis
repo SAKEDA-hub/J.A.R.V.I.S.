@@ -27,7 +27,7 @@ start_daemon_bg() {
     mkdir -p "$ROOT/logs" "$ROOT/runtime"
     (
         cd "$ROOT"
-        nohup "$VENV_PY" -m jarvis.core.daemon >>"$ROOT/logs/daemon.log" 2>&1 </dev/null &
+        setsid -f "$VENV_PY" -m jarvis.core.daemon >>"$ROOT/logs/daemon.log" 2>&1 </dev/null
     )
     for _ in $(seq 1 40); do
         if is_daemon_alive; then
@@ -70,6 +70,9 @@ case "$MODE" in
     daemon)
         cd "$ROOT"
         exec "$VENV_PY" -m jarvis.core.daemon
+        ;;
+    daemon-bg)
+        start_daemon_bg
         ;;
     stop)
         exec "$VENV_PY" -m jarvis.desktop_client.ctl stop

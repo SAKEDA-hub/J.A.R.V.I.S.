@@ -22,9 +22,9 @@ voice:
   wake_word_engine: auto
   wake_sensitivity: 0.55
   input_device: default
-  vad_silence_seconds: 0.6
-  vad_energy_threshold: 0.015
-  max_record_seconds: 20
+  vad_silence_seconds: 0.55
+  vad_energy_threshold: 0.014
+  max_record_seconds: 15
 stt:
   provider: auto
   whisper_model: tiny
@@ -34,18 +34,18 @@ tts:
   provider: edge_tts
   edge_voice_ru: ru-RU-DmitryNeural
   edge_voice_en: en-GB-RyanNeural
-  rate: +6%
-  pitch: -4Hz
+  rate: +0%
+  pitch: +0Hz
   elevenlabs_model: eleven_multilingual_v2
   piper_model_path: ''
   local_clone_engine: f5_tts
   voice_sample_path: voice_samples/jarvis.wav
 router:
   tier0_enabled: true
-  tier1_provider: opencode_cli
-  tier1_model: ''
+  tier1_provider: gemini
+  tier1_model: gemini-3.1-flash-lite
   tier2_provider: opencode_cli
-  tier2_model: gemini-2.5-pro
+  tier2_model: gemini-3.8-flash
   opencode_workspace: ''
   expert_triggers:
   - в режиме эксперта
@@ -54,7 +54,7 @@ router:
   - expert mode
   auto_escalate_coding: true
 ui:
-  theme_preset: stark_cyan
+  theme_preset: omarchy_live
   reactor_intensity: 0.85
   start_fullscreen: false
   compact_mode: false

@@ -32,12 +32,19 @@ async def _ipc_roundtrip(sock: Path, payload: dict) -> dict:
 
 
 @pytest.mark.asyncio
-async def test_daemon_ipc_and_secrets_permissions(tmp_path: Path) -> None:
+async def test_daemon_ipc_and_secrets_permissions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("JARVIS_IPC_SOCKET", raising=False)
     src_cfg = Path(__file__).resolve().parents[1] / "config"
     shutil.copytree(src_cfg, tmp_path / "config")
-    # Pick a high free port so it doesn't collide with any running instance
+    # Isolate IPC socket and WS port inside tmp_path so tests never touch a live daemon
     daemon = JarvisDaemon(root_dir=tmp_path, enable_audio_loops=False)
-    daemon.cfg.save_config_patch({"general": {"ws_port": 18765}})
+    daemon.cfg.save_config_patch(
+        {"general": {"ws_port": 18765, "ipc_socket": "runtime/jarvis.ipc"}}
+    )
+    daemon._ipc_path = daemon.cfg.ipc_socket_path()
+    daemon._island_state_path = daemon._ipc_path.parent / "jarvis-island.json"
 
     await daemon.start()
     try:

@@ -159,7 +159,7 @@ class Tier2HeavyEngine:
         return combined or "Готово."
 
     async def _run_cloud_heavy(self, record: BackgroundTaskRecord, provider: str) -> str:
-        model = str(self._cfg.config.get("router", {}).get("tier2_model", "gemini-2.5-pro"))
+        model = str(self._cfg.config.get("router", {}).get("tier2_model", "gemini-3.8-flash"))
         system_msg = (
             "Ты — старший инженер-архитектор в режиме эксперта J.A.R.V.I.S. "
             "Дай чёткий, практичный и структурированный результат."
@@ -179,9 +179,10 @@ class Tier2HeavyEngine:
                         "contents": [{"role": "user", "parts": [{"text": record.prompt}]}],
                     },
                 )
-                resp.raise_for_status()
+                if resp.status_code >= 400:
+                    raise RuntimeError(f"Gemini Tier 2 HTTP {resp.status_code}: {resp.text[:200]}")
                 parts = resp.json()["candidates"][0]["content"]["parts"]
-                return " ".join(p.get("text", "") for p in parts).strip()
+                return " ".join(p.get("text", "") for p in parts if not p.get("thought")).strip()
 
         if provider == "anthropic":
             key = self._cfg.get_secret("ANTHROPIC_API_KEY")

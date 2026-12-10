@@ -3,16 +3,26 @@
 from __future__ import annotations
 
 import json
+import re
 import textwrap
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Callable
 
 import httpx
 
 from jarvis.core.config_manager import ConfigManager
 from jarvis.core.persona import PersonaEngine
+from jarvis.core.phrases import INSTANT_ACTION_TOOLS, phrase_for_tool, pick_phrase
 from jarvis.router.opencode_client import resolve_opencode_workspace, run_opencode
 from jarvis.tools.registry import ToolRegistry
+
+# Multi-step phrases where step 1 tool execution must feed results back to LLM for step 2+
+_MULTI_STEP_RE = re.compile(
+    r"(?:\b(?:потом|затем|после\s+этого|после\s+чего|а\s+потом|и\s+нажми|и\s+кликни|"
+    r"и\s+напиши|и\s+введи|и\s+скажи|и\s+посмотри|и\s+проверь|и\s+закрой|и\s+открой|"
+    r"then|and\s+click|and\s+type|and\s+tell)\b)",
+    re.IGNORECASE | re.UNICODE,
+)
 
 
 @dataclass
@@ -21,6 +31,7 @@ class Tier1Result:
     tokens: int = 0
     requires_confirmation: bool = False
     delegated: bool = False
+    already_spoken: bool = False
 
 
 class Tier1FastBrain:
@@ -42,14 +53,35 @@ class Tier1FastBrain:
         self._cfg = config_manager
         self._persona = persona
         self._tools = tools
+        self._client: httpx.AsyncClient | None = None
 
-    async def ask(self, user_text: str) -> Tier1Result:
+    def _get_client(self) -> httpx.AsyncClient:
+        if self._client is None or self._client.is_closed:
+            self._client = httpx.AsyncClient(
+                timeout=httpx.Timeout(18.0, connect=5.0),
+                limits=httpx.Limits(max_keepalive_connections=6, max_connections=12),
+            )
+        return self._client
+
+    async def aclose(self) -> None:
+        if self._client is not None and not self._client.is_closed:
+            await self._client.aclose()
+            self._client = None
+
+    async def ask(
+        self,
+        user_text: str,
+        on_action_start: Callable[[str], None] | None = None,
+        runtime_context: dict[str, Any] | None = None,
+    ) -> Tier1Result:
         router_cfg = self._cfg.config.get("router", {})
         provider = str(router_cfg.get("tier1_provider", "gemini")).lower()
-        model = str(router_cfg.get("tier1_model", "gemini-2.5-flash"))
+        model = str(router_cfg.get("tier1_model") or "gemini-3.1-flash-lite").strip()
         idle_min = float(self._cfg.config.get("general", {}).get("context_idle_timeout_minutes", 12))
         system_prompt = self._persona.build_system_prompt(
-            self._cfg.config, include_tools=provider != "opencode_cli"
+            self._cfg.config,
+            include_tools=provider != "opencode_cli",
+            runtime_context=runtime_context,
         )
         history = self._persona.messages(idle_minutes=idle_min)
 
@@ -59,7 +91,9 @@ class Tier1FastBrain:
         if provider == "gemini":
             api_key = self._cfg.get_secret("GEMINI_API_KEY")
             if api_key:
-                return await self._ask_gemini(api_key, model, system_prompt, history, user_text)
+                return await self._ask_gemini(
+                    api_key, model, system_prompt, history, user_text, on_action_start=on_action_start
+                )
 
         if provider in self.OPENAI_ENDPOINTS:
             endpoint, key_name = self.OPENAI_ENDPOINTS[provider]
@@ -74,7 +108,12 @@ class Tier1FastBrain:
         # Auto-fallback to any configured cloud provider
         if self._cfg.get_secret("GEMINI_API_KEY"):
             return await self._ask_gemini(
-                self._cfg.get_secret("GEMINI_API_KEY"), "gemini-2.5-flash", system_prompt, history, user_text
+                self._cfg.get_secret("GEMINI_API_KEY"),
+                "gemini-3.1-flash-lite",
+                system_prompt,
+                history,
+                user_text,
+                on_action_start=on_action_start,
             )
         for prov, (endpoint, key_name) in self.OPENAI_ENDPOINTS.items():
             key = self._cfg.get_secret(key_name)
@@ -149,6 +188,32 @@ class Tier1FastBrain:
                 reply=f"Не удалось получить ответ через OpenCode: {str(exc)[:220]}"
             )
 
+    async def _post_gemini_with_fallback(
+        self,
+        api_key: str,
+        primary_model: str,
+        payload: dict[str, Any],
+    ) -> tuple[httpx.Response | None, str]:
+        """Try primary Gemini model, automatically falling back on 429/503/timeout."""
+        candidates = [primary_model]
+        for fb in ("gemini-3.1-flash-lite", "gemini-3.5-flash-lite", "gemini-flash-lite-latest"):
+            if fb not in candidates:
+                candidates.append(fb)
+        client = self._get_client()
+        last_err = ""
+        for cand in candidates:
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{cand}:generateContent"
+            try:
+                resp = await client.post(url, params={"key": api_key}, json=payload)
+            except httpx.HTTPError as exc:
+                last_err = f"{cand}: {type(exc).__name__}"
+                continue
+            if resp.status_code in (404, 429, 500, 502, 503, 504):
+                last_err = f"{cand}: HTTP {resp.status_code}"
+                continue
+            return resp, ""
+        return None, last_err
+
     async def _ask_gemini(
         self,
         api_key: str,
@@ -156,8 +221,8 @@ class Tier1FastBrain:
         system_prompt: str,
         history: list[dict[str, str]],
         user_text: str,
+        on_action_start: Callable[[str], None] | None = None,
     ) -> Tier1Result:
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
         contents: list[dict[str, Any]] = []
         for msg in history:
             role = "model" if msg["role"] == "assistant" else "user"
@@ -166,59 +231,103 @@ class Tier1FastBrain:
 
         tool_decls = [{"functionDeclarations": self._tools.llm_schemas()}]
         total_tokens = 0
+        title = str(self._cfg.config.get("persona", {}).get("user_title", "сэр"))
+        is_multi_step = bool(_MULTI_STEP_RE.search(user_text))
 
-        async with httpx.AsyncClient(timeout=25.0) as client:
-            for _step in range(4):
-                payload = {
-                    "systemInstruction": {"parts": [{"text": system_prompt}]},
-                    "contents": contents,
-                    "tools": tool_decls,
-                    "generationConfig": {"temperature": 0.5, "maxOutputTokens": 450},
-                }
-                resp = await client.post(url, params={"key": api_key}, json=payload)
-                if resp.status_code >= 400:
-                    return Tier1Result(reply=f"Ошибка Gemini API ({resp.status_code}): {resp.text[:180]}")
+        for _step in range(6):
+            payload = {
+                "systemInstruction": {"parts": [{"text": system_prompt}]},
+                "contents": contents,
+                "tools": tool_decls,
+                "generationConfig": {"temperature": 0.3, "maxOutputTokens": 512},
+            }
+            resp, fb_err = await self._post_gemini_with_fallback(api_key, model, payload)
+            if resp is None:
+                return Tier1Result(reply=f"Серверы Gemini временно перегружены, {title} ({fb_err}).")
+            if resp.status_code >= 400:
+                return Tier1Result(reply=f"Ошибка Gemini API ({resp.status_code}): {resp.text[:180]}")
 
-                data = resp.json()
-                total_tokens += int(data.get("usageMetadata", {}).get("totalTokenCount", 0))
-                candidates = data.get("candidates", [])
-                if not candidates:
-                    return Tier1Result(reply="Модель не вернула ответ, сэр.", tokens=total_tokens)
+            data = resp.json()
+            total_tokens += int(data.get("usageMetadata", {}).get("totalTokenCount", 0))
+            candidates = data.get("candidates") or []
+            if not candidates:
+                return Tier1Result(reply=f"Модель не вернула ответ, {title}.", tokens=total_tokens)
 
-                parts = candidates[0].get("content", {}).get("parts", [])
-                func_calls = [p["functionCall"] for p in parts if "functionCall" in p]
-                if not func_calls:
-                    reply = " ".join(p.get("text", "") for p in parts if "text" in p).strip()
-                    self._persona.append("user", user_text)
-                    self._persona.append("assistant", reply)
-                    return Tier1Result(reply=reply or "Выполнено, сэр.", tokens=total_tokens)
+            parts = (candidates[0].get("content") or {}).get("parts") or []
+            func_calls = [p["functionCall"] for p in parts if isinstance(p, dict) and "functionCall" in p]
+            if not func_calls:
+                reply = " ".join(
+                    p.get("text", "") for p in parts if isinstance(p, dict) and "text" in p and not p.get("thought")
+                ).strip()
+                final_reply = reply or pick_phrase("action_done", title=title)
+                self._persona.append("user", user_text)
+                self._persona.append("assistant", final_reply)
+                return Tier1Result(reply=final_reply, tokens=total_tokens)
 
-                contents.append({"role": "model", "parts": parts})
-                response_parts: list[dict[str, Any]] = []
-                for fc in func_calls:
-                    fn_name = str(fc.get("name", ""))
-                    fn_args = fc.get("args") or {}
-                    outcome = await self._tools.execute(fn_name, fn_args)
-                    if outcome.requires_confirmation or outcome.delegated:
-                        self._persona.append("user", user_text)
-                        self._persona.append("assistant", outcome.message)
-                        return Tier1Result(
-                            reply=outcome.message,
-                            tokens=total_tokens,
-                            requires_confirmation=outcome.requires_confirmation,
-                            delegated=outcome.delegated,
-                        )
-                    response_parts.append(
-                        {
-                            "functionResponse": {
-                                "name": fn_name,
-                                "response": {"result": outcome.message, "ok": outcome.ok},
-                            }
-                        }
+            # Speak Iron Man phrase IMMEDIATELY only for single-step, safe instant device actions
+            early_phrase = ""
+            spoke_early = False
+            can_short_circuit = (
+                not is_multi_step
+                and all(str(fc.get("name", "")) in INSTANT_ACTION_TOOLS for fc in func_calls)
+            )
+            first_fn = str(func_calls[0].get("name", ""))
+            first_args = func_calls[0].get("args") or {}
+            if on_action_start is not None and can_short_circuit:
+                early_phrase = phrase_for_tool(first_fn, first_args, title=title)
+                on_action_start(early_phrase)
+                spoke_early = True
+
+            contents.append({"role": "model", "parts": parts})
+            response_parts: list[dict[str, Any]] = []
+            all_instant_ok = can_short_circuit
+            last_fn_name = ""
+            last_fn_args: dict[str, Any] = {}
+            for fc in func_calls:
+                fn_name = str(fc.get("name", ""))
+                fn_args = fc.get("args") or {}
+                outcome = await self._tools.execute(fn_name, fn_args)
+                if outcome.requires_confirmation or outcome.delegated:
+                    reply_msg = (
+                        pick_phrase("delegated", title=title)
+                        if outcome.delegated
+                        else outcome.message
                     )
-                contents.append({"role": "user", "parts": response_parts})
+                    self._persona.append("user", user_text)
+                    self._persona.append("assistant", reply_msg)
+                    return Tier1Result(
+                        reply=reply_msg,
+                        tokens=total_tokens,
+                        requires_confirmation=outcome.requires_confirmation,
+                        delegated=outcome.delegated,
+                        already_spoken=False,
+                    )
+                if not outcome.ok or fn_name not in INSTANT_ACTION_TOOLS:
+                    all_instant_ok = False
+                last_fn_name = fn_name
+                last_fn_args = fn_args
+                response_parts.append(
+                    {
+                        "functionResponse": {
+                            "name": fn_name,
+                            "response": {"result": outcome.message, "ok": outcome.ok},
+                        }
+                    }
+                )
 
-        return Tier1Result(reply="Превышен лимит шагов инструментов, сэр.", tokens=total_tokens)
+            if all_instant_ok and last_fn_name:
+                instant_reply = early_phrase or phrase_for_tool(last_fn_name, last_fn_args, title=title)
+                self._persona.append("user", user_text)
+                self._persona.append("assistant", instant_reply)
+                return Tier1Result(
+                    reply=instant_reply,
+                    tokens=total_tokens,
+                    already_spoken=spoke_early,
+                )
+
+            contents.append({"role": "user", "parts": response_parts})
+
+        return Tier1Result(reply=pick_phrase("action_done", title=title), tokens=total_tokens)
 
     async def _ask_openai_compat(
         self,

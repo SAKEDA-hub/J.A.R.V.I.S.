@@ -6,6 +6,7 @@ Item {
     property real audioLevel: 0.0
     property real intensity: 0.85
     property bool connected: false
+    property bool wakeWordActive: true
     signal clicked()
 
     implicitWidth: 230
@@ -147,16 +148,19 @@ Item {
                 : root.stateName === "awaiting_confirmation" ? "ПОДТВЕРДИТЬ"
                 : "J.A.R.V.I.S."
             color: "#FFFFFF"
-            font.pixelSize: 13
+            font.pixelSize: Math.max(13, Math.round(Math.min(root.width, root.height) * 0.068))
             font.bold: true
-            font.letterSpacing: 1.5
+            font.letterSpacing: 2.0
         }
         Text {
             anchors.horizontalCenter: parent.horizontalCenter
-            text: root.stateName === "listening" ? "Нажми чтобы стоп" : "Нажми или Space"
+            text: !root.connected ? "Нажмите для запуска"
+                : root.stateName === "listening" ? "Говорите..."
+                : root.wakeWordActive ? "Скажите «Джарвис»"
+                : "Нажмите или Space"
             color: "#D7ECFF"
-            font.pixelSize: 10
-            opacity: 0.85
+            font.pixelSize: Math.max(10, Math.round(Math.min(root.width, root.height) * 0.042))
+            opacity: 0.88
         }
     }
 

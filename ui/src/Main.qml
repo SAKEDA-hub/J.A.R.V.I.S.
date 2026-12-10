@@ -6,10 +6,10 @@ import QtQuick.Layouts
 ApplicationWindow {
     id: win
     visible: true
-    width: 1240
-    height: 780
-    minimumWidth: 960
-    minimumHeight: 620
+    width: 1120
+    height: 680
+    minimumWidth: 680
+    minimumHeight: 520
     title: "J.A.R.V.I.S. Studio — Omarchy Linux"
     color: theme.bgWindow
 
@@ -80,7 +80,7 @@ ApplicationWindow {
 
         // Left Navigation Rail
         Rectangle {
-            Layout.preferredWidth: 230
+            Layout.preferredWidth: Math.max(185, Math.min(220, Math.round(win.width * 0.20)))
             Layout.fillHeight: true
             color: theme.bgSidebar
 
@@ -94,8 +94,8 @@ ApplicationWindow {
 
             ColumnLayout {
                 anchors.fill: parent
-                anchors.margins: 16
-                spacing: 8
+                anchors.margins: 12
+                spacing: 6
 
                 // Brand Header
                 RowLayout {
@@ -259,7 +259,7 @@ ApplicationWindow {
 
             StackLayout {
                 anchors.fill: parent
-                anchors.margins: 18
+                anchors.margins: 12
                 currentIndex: win.currentTab
 
                 HudView {}

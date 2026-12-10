@@ -1,0 +1,266 @@
+diff --git i/Island.qml w/Island.qml
+index c6b4d71..09f1aad 100644
+--- i/Island.qml
++++ w/Island.qml
+@@ -476,6 +476,30 @@ Item {
+   }
+   DefaultApps { id: appsSvc }
+   RecordingService { id: recordingSvc }
++  JarvisService {
++    id: jarvisSvc
++    onListeningStarted: {
++      island.openPage("jarvis", "jarvis")
++    }
++    onListeningEnded: {
++      if (island.mode === "expanded" && island.page === "jarvis" && !jarvisSvc.hasPending) {
++        island.collapse()
++      }
++    }
++    onActionStarted: {
++      if (island.mode === "expanded" && island.page === "jarvis" && !jarvisSvc.hasPending) {
++        island.collapse()
++      }
++    }
++    onCompleted: reply => {
++      if (island.mode === "compact" && reply) {
++        island.peek("sparkles", "J.A.R.V.I.S.", reply, "#38BDF8", 2200, "jarvis")
++      }
++    }
++    onConfirmationNeeded: desc => {
++      island.openPage("jarvis", "alert")
++    }
++  }
+   AudioLevel {
+     id: audioSvc
+     active: island.ambientOn && island.cfg("ambientAudio") && !Theme.reduceMotion
+@@ -489,6 +513,7 @@ Item {
+   readonly property alias shelf: shelfSvc
+   readonly property alias apps: appsSvc
+   readonly property alias recording: recordingSvc
++  readonly property alias jarvis: jarvisSvc
+ 
+   // Charging peek, the same moment iOS shows the green battery.
+   readonly property var battery: UPower.displayDevice
+@@ -540,6 +565,7 @@ Item {
+     // "claude" is the pre-1.1 name of the agent activity.
+     var order = (cfg("priority") || []).map(k => k === "claude" ? "agent" : k)
+     var out = []
++    if (jarvis.live) out.push("jarvis")
+     for (var i = 0; i < order.length; i++) {
+       var k = order[i]
+       if (k === "agent" && (agents.live || recentlyFinished)) out.push(k)
+@@ -601,19 +627,22 @@ Item {
+   property string openedBy: "pointer"  // pointer | key | alert
+   property bool pointerVisited: false
+   property bool dragHover: false
+-  readonly property bool alertActive: agents.pending.length > 0 || timer.ringing
++  readonly property bool alertActive: agents.pending.length > 0 || timer.ringing || jarvis.hasPending || jarvis.dropDown
+   property bool feedExpanded: false    // the agent page's live feed, taller
+   property bool composing: false       // a message is being typed on the agent page
+-  readonly property bool locked: (page === "permission" && agents.pending.length > 0) || (page === "timer" && timer.ringing) || dragHover || composing
++  readonly property bool locked: (page === "permission" && agents.pending.length > 0)
++    || (page === "jarvis" && (jarvis.hasPending || (openedBy === "jarvis" && jarvis.dropDown)))
++    || (page === "timer" && timer.ringing) || dragHover || composing
+ 
+   readonly property var pages: {
+-    var list = ["home"]
++    var list = ["home", "jarvis"]
+     if (music.available) list.push("music")
+     list.push("agent", "timer", "shelf")
+     return list
+   }
+ 
+   function defaultPage() {
++    if (jarvis.hasPending) return "jarvis"
+     if (agents.pending.length > 0) return "permission"
+     if (timer.ringing) return "timer"
+     return primary === "idle" || primary === "recording" ? "home" : primary
+@@ -1009,6 +1038,7 @@ Item {
+   readonly property int idleW: cfg("idleClock") ? Math.max(130, Math.ceil(clockMetrics.advanceWidth) + 44) : 130
+   readonly property int liveW: {
+     if (splitIsland) return 352
++    if (primary === "jarvis") return 260
+     if (primary === "agent") return 300
+     if (primary === "timer") return 236
+     if (primary === "music") return 268
+@@ -1016,7 +1046,7 @@ Item {
+     return idleW
+   }
+ 
+-  readonly property int expandedChromeH: page === "permission" ? 0 : 52
++  readonly property int expandedChromeH: (page === "permission" || (page === "jarvis" && openedBy === "jarvis" && jarvis.dropDown)) ? 0 : 52
+   readonly property int pageH: pageStack.currentHeight
+   readonly property int targetW: !introDone ? compactH
+     : mode === "expanded" ? expandedW
+@@ -1707,7 +1737,7 @@ Item {
+             anchors.topMargin: 12
+             x: Math.round((parent.width - width) / 2)
+             width: island.expandedW - 32
+-            shown: island.mode === "expanded" && island.page !== "permission"
++            shown: island.mode === "expanded" && island.page !== "permission" && !(island.page === "jarvis" && island.openedBy === "jarvis" && island.jarvis.dropDown)
+             island: island
+           }
+ 
+@@ -1722,6 +1752,7 @@ Item {
+             readonly property bool open: island.mode === "expanded"
+             readonly property int currentHeight: {
+               switch (island.page) {
++                case "jarvis": return jarvisPage.implicitHeight
+                 case "music": return musicPage.implicitHeight
+                 case "agent": return agentPage.implicitHeight
+                 case "permission": return permissionPage.implicitHeight
+@@ -1732,6 +1763,7 @@ Item {
+             }
+ 
+             HomePage { slide: island.pageSlide; id: homePage; island: island; width: parent.width; shown: pageStack.open && island.page === "home" }
++            JarvisPage { slide: island.pageSlide; id: jarvisPage; island: island; width: parent.width; shown: pageStack.open && island.page === "jarvis" }
+             MusicPage { slide: island.pageSlide; id: musicPage; island: island; width: parent.width; shown: pageStack.open && island.page === "music" }
+             AgentPage { slide: island.pageSlide; id: agentPage; island: island; width: parent.width; shown: pageStack.open && island.page === "agent" }
+             PermissionPage { slide: island.pageSlide; id: permissionPage; island: island; width: parent.width; shown: pageStack.open && island.page === "permission" }
+diff --git i/components/qmldir w/components/qmldir
+index 8e1783c..c977fe5 100644
+--- i/components/qmldir
++++ w/components/qmldir
+@@ -13,4 +13,5 @@ Flag 1.0 Flag.qml
+ LiquidGlass 1.0 LiquidGlass.qml
+ GlassSheen 1.0 GlassSheen.qml
+ ShimmerText 1.0 ShimmerText.qml
++JarvisReactor 1.0 JarvisReactor.qml
+ singleton I18n 1.0 I18n.qml
+diff --git i/pages/Bubble.qml w/pages/Bubble.qml
+index cc99a0b..c79cda4 100644
+--- i/pages/Bubble.qml
++++ w/pages/Bubble.qml
+@@ -61,6 +61,7 @@ Item {
+     var i = island
+     switch (kind) {
+       case "music": return (i.music.title || I18n.t("Müzik")) + (i.music.artist ? " — " + i.music.artist : "")
++      case "jarvis": return "J.A.R.V.I.S. · " + (i.jarvis.status || i.jarvis.state)
+       case "timer": return (i.timer.mode === "stopwatch" ? I18n.t("Kronometre ") : I18n.t("Sayaç ")) + i.timer.display + (i.timer.paused ? I18n.t(" (duraklatıldı)") : "")
+       case "recording": return I18n.t("Ekran kaydı ") + i.duration(i.nowMs - i.recording.startedAt) + I18n.t(" · durdurmak için tıkla")
+       case "shelf": return I18n.t("Raf") + " · " + I18n.count(i.shelf.count, "item")
+@@ -181,6 +182,15 @@ Item {
+       width: 9; height: 9; radius: 5
+       color: island.agentColor
+     }
++    JarvisReactor {
++      visible: bubble.kind === "jarvis"
++      anchors.centerIn: parent
++      width: body.inner + 4; height: width
++      compact: true
++      alive: island.jarvis.alive
++      stateName: island.jarvis.state
++      audioLevel: island.jarvis.audioLevel
++    }
+     Rectangle {
+       visible: bubble.kind === "recording"
+       anchors.centerIn: parent
+diff --git i/pages/CompactView.qml w/pages/CompactView.qml
+index 02085e5..0460bd6 100644
+--- i/pages/CompactView.qml
++++ w/pages/CompactView.qml
+@@ -304,6 +304,78 @@ Page {
+     }
+   }
+ 
++  // ---------------------------------------------------------------- jarvis
++  Page {
++    id: jarvisCompact
++    anchors.fill: parent
++    shown: view.kind === "jarvis"
++    readonly property var j: island.jarvis
++    readonly property color jColor: j.state === "listening" ? Theme.green
++      : j.state === "thinking" ? "#F59E0B"
++      : j.state === "awaiting_confirmation" || j.state === "error" ? Theme.red
++      : j.recentlyDone ? Theme.green
++      : "#38BDF8"
++
++    // Leading: animated mini Arc Reactor with counter-rotating rings (or green checkmark when done)
++    Item {
++      x: view.edge
++      width: view.lead; height: view.lead
++      anchors.verticalCenter: parent.verticalCenter
++
++      JarvisReactor {
++        anchors.centerIn: parent
++        visible: !jarvisCompact.j.recentlyDone
++        width: view.lead + 4
++        height: view.lead + 4
++        compact: true
++        alive: jarvisCompact.j.alive
++        stateName: jarvisCompact.j.state
++        audioLevel: jarvisCompact.j.audioLevel
++        coreColor: jarvisCompact.jColor
++      }
++
++      Icon {
++        anchors.centerIn: parent
++        visible: jarvisCompact.j.recentlyDone
++        name: "check"
++        size: Math.round(view.lead * 0.78)
++        color: Theme.green
++      }
++    }
++
++    // Trailing: live waveform when listening/speaking, shimmer when thinking, crisp status when done
++    Row {
++      anchors.right: parent.right
++      anchors.rightMargin: view.edge + 4
++      anchors.verticalCenter: parent.verticalCenter
++      spacing: 7
++
++      ShimmerText {
++        anchors.verticalCenter: parent.verticalCenter
++        label: jarvisCompact.j.state === "listening" ? "Слушаю"
++          : jarvisCompact.j.state === "thinking" ? "Думаю…"
++          : jarvisCompact.j.state === "speaking" ? "Говорю"
++          : jarvisCompact.j.state === "awaiting_confirmation" ? "Подтвердить?"
++          : jarvisCompact.j.recentlyDone ? "Готово"
++          : "J.A.R.V.I.S."
++        running: view.kind === "jarvis" && (jarvisCompact.j.state === "thinking" || jarvisCompact.j.state === "listening")
++        font.pixelSize: 13
++        font.weight: Font.DemiBold
++        baseColor: jarvisCompact.jColor
++        glowColor: "#FFFFFF"
++      }
++
++      Equalizer {
++        visible: jarvisCompact.j.state === "listening" || jarvisCompact.j.state === "speaking"
++        anchors.verticalCenter: parent.verticalCenter
++        playing: view.kind === "jarvis" && (jarvisCompact.j.state === "listening" || jarvisCompact.j.state === "speaking")
++        color: jarvisCompact.jColor
++        barWidth: 3
++        maxHeight: Math.round(view.lead * 0.7)
++      }
++    }
++  }
++
+   // ---------------------------------------------------------------- timer
+   Page {
+     anchors.fill: parent
+diff --git i/pages/TabStrip.qml w/pages/TabStrip.qml
+index 19b0850..786641f 100644
+--- i/pages/TabStrip.qml
++++ w/pages/TabStrip.qml
+@@ -11,15 +11,16 @@ Page {
+   height: 36
+ 
+   readonly property var meta: ({
+-    home:   { icon: "home",   name: I18n.t("Ana") },
+-    music:  { icon: "music",  name: I18n.t("Müzik") },
++    home:   { icon: "home",     name: I18n.t("Ana") },
++    jarvis: { icon: "sparkles", name: "J.A.R.V.I.S." },
++    music:  { icon: "music",    name: I18n.t("Müzik") },
+     // The AI tab names the agent that is running: one → its mark and name;
+     // several → only their marks (two, then "…"); none → "AI".
+     agent:  { icon: "sparkles", name: island.runningAgents.length === 1 ? island.profile(island.runningAgents[0]).name : "AI" },
+-    timer:  { icon: "timer",  name: I18n.t("Sayaç") },
+-    shelf:  { icon: "shelf",  name: I18n.t("Raf") }
++    timer:  { icon: "timer",    name: I18n.t("Sayaç") },
++    shelf:  { icon: "shelf",    name: I18n.t("Raf") }
+   })
+-  readonly property var names: ({ home: I18n.t("Ana sayfa"), music: I18n.t("Müzik"),
++  readonly property var names: ({ home: I18n.t("Ana sayfa"), jarvis: "J.A.R.V.I.S.", music: I18n.t("Müzik"),
+     agent: "AI" + (island.runningAgents.length ? ": " + island.runningAgents.map(id => island.profile(id).product).join(", ") : ""),
+     timer: I18n.t("Zamanlayıcı"), shelf: I18n.t("Raf") })
+ 

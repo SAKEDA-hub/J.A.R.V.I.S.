@@ -133,7 +133,7 @@ ScrollView {
                         id: t2Model
                         Layout.fillWidth: true
                         placeholderText: "Модель Уровня 2 (если выбран API)"
-                        text: root.cfgGet("router", "tier2_model", "gemini-2.5-pro")
+                        text: root.cfgGet("router", "tier2_model", "gemini-3.8-flash")
                         color: theme.textPrimary
                     }
 

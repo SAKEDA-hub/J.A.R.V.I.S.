@@ -43,6 +43,8 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("confirm", help="Confirm pending Redlist action")
     sub.add_parser("cancel", help="Cancel pending Redlist action")
     sub.add_parser("mute", help="Toggle microphone mute")
+    sub.add_parser("quiet", help="Stop TTS playback immediately")
+    sub.add_parser("wake", help="Toggle hands-free wake word")
     sub.add_parser("status", help="Show daemon status")
     sub.add_parser("stop", help="Stop Jarvis Core daemon")
 
@@ -63,6 +65,10 @@ def main(argv: list[str] | None = None) -> int:
         payload = {"cmd": "cancel_pending"}
     elif args.action == "mute":
         payload = {"cmd": "toggle_mute"}
+    elif args.action == "quiet":
+        payload = {"cmd": "stop_speaking"}
+    elif args.action == "wake":
+        payload = {"cmd": "toggle_wake_word"}
     elif args.action == "status":
         payload = {"cmd": "ping"}
     elif args.action == "stop":
