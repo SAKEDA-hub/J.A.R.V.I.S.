@@ -71,6 +71,8 @@ class BackgroundTaskRecord:
     prompt: str
     provider: str
     status: str = "running"      # running | completed | failed | cancelled
+    quality_status: str = "unknown"  # passed | needs_human | not_applicable | unknown
+    project_path: str = ""
     started_at: float = field(default_factory=time.time)
     finished_at: float | None = None
     output: str = ""
@@ -84,6 +86,8 @@ class BackgroundTaskRecord:
             "prompt": self.prompt,
             "provider": self.provider,
             "status": self.status,
+            "quality_status": self.quality_status,
+            "project_path": self.project_path,
             "started_at": self.started_at,
             "finished_at": self.finished_at,
             "output": self.output,

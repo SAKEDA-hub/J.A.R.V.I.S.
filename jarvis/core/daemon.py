@@ -14,6 +14,7 @@ from typing import Any
 import websockets
 
 from jarvis.core.config_manager import ConfigManager, atomic_write_text
+from jarvis.core.memory_store import LocalMemoryStore
 from jarvis.core.persona import PersonaEngine
 from jarvis.core.phrases import all_precache_phrases, pick_phrase
 from jarvis.core.state import BackgroundTaskRecord, JarvisState, RuntimeState
@@ -41,6 +42,7 @@ class JarvisDaemon:
     def __init__(self, root_dir: Path | None = None, enable_audio_loops: bool = True) -> None:
         self.cfg = ConfigManager(root_dir=root_dir)
         self.state = RuntimeState()
+        self.memory = LocalMemoryStore(self.cfg)
         self.safety = SafetyGuard(self.cfg)
         self.persona = PersonaEngine()
         self.audio = AudioIO()
@@ -50,11 +52,23 @@ class JarvisDaemon:
         self.tools = ToolRegistry(self.cfg, self.safety, self.state)
         self.tier0 = Tier0Rules(self.cfg, self.tools)
         self.tier1 = Tier1FastBrain(self.cfg, self.persona, self.tools)
-        self.tier2 = Tier2HeavyEngine(self.cfg, self.state, on_task_finished=self._on_tier2_finished)
+        self.tier2 = Tier2HeavyEngine(
+            self.cfg,
+            self.state,
+            on_task_finished=self._on_tier2_finished,
+            memory_store=self.memory,
+        )
         self.tools.set_delegate_heavy(self.tier2.launch)
 
         self.router = ModelRouter(
-            self.cfg, self.safety, self.state, self.tier0, self.tier1, self.tier2
+            self.cfg,
+            self.safety,
+            self.state,
+            self.tier0,
+            self.tier1,
+            self.tier2,
+            persona=self.persona,
+            memory_store=self.memory,
         )
         self.wake_listener = WakeWordListener(
             self.cfg,
@@ -78,6 +92,47 @@ class JarvisDaemon:
         self._done_at_ms: int = 0
         self._waking_to_listen: bool = False
         self._last_island_level_write: float = 0.0
+
+    async def _persist_interaction_trace(
+        self,
+        *,
+        route: str,
+        status: str,
+        latency_ms: int,
+        tokens: int,
+        prompt: str,
+        response: str,
+        metadata: dict[str, Any] | None = None,
+    ) -> None:
+        try:
+            router_cfg = self.cfg.config.get("router", {})
+            if route == "L1":
+                provider = str(router_cfg.get("tier1_provider", "unknown"))
+                model = str(router_cfg.get("tier1_model", ""))
+            elif route == "L2":
+                provider = str(router_cfg.get("tier2_provider", "unknown"))
+                model = str(router_cfg.get("tier2_model", ""))
+            elif route == "MEMORY":
+                provider, model = "sqlite", ""
+            elif route == "L0":
+                provider, model = "local", ""
+            else:
+                provider, model = route.lower(), ""
+            await self.memory.record_interaction(
+                project_path=self.memory.current_project(),
+                route=route,
+                provider=provider,
+                status=status,
+                latency_ms=latency_ms,
+                tokens=tokens,
+                prompt=prompt,
+                response=response,
+                metadata={**(metadata or {}), "model": model},
+            )
+        except Exception as exc:
+            await self.state.add_log(
+                "WARN", "memory", f"Не удалось сохранить след диалога ({type(exc).__name__})."
+            )
 
     def _write_island_state(self, *, alive: bool = True) -> None:
         """Publish lightweight state JSON in-place so Qt FileView inotify triggers immediately."""
@@ -155,6 +210,12 @@ class JarvisDaemon:
     async def start(self) -> None:
         self.cfg.runtime_dir.mkdir(parents=True, exist_ok=True)
         self.cfg.logs_dir.mkdir(parents=True, exist_ok=True)
+        if self.memory.initialization_error:
+            await self.state.add_log(
+                "WARN",
+                "memory",
+                f"Постоянная память недоступна ({self.memory.initialization_error}); голосовой помощник продолжит работу без неё.",
+            )
 
         if self._ipc_path.exists():
             self._ipc_path.unlink(missing_ok=True)
@@ -270,7 +331,13 @@ class JarvisDaemon:
         notify = bool(self.cfg.config.get("general", {}).get("desktop_notifications", True))
 
         if record.status == "completed":
-            summary = f"Задача «{record.title}» завершена, {title}."
+            quality_summary = {
+                "passed": "Ревью и автоматические проверки пройдены; нужен ваш итоговый просмотр.",
+                "needs_human": "Нужна ручная проверка результата.",
+                "not_applicable": "Готово.",
+                "unknown": "Отчёт о проверках не найден; проверьте результат вручную.",
+            }.get(record.quality_status, "Проверьте результат вручную.")
+            summary = f"Задача «{record.title}» завершена. {quality_summary} {title}."
             await self.audio.play_chime("done", enabled=sfx)
             await system_tools.send_desktop_notification("J.A.R.V.I.S. — Задача готова", record.title, enabled=notify)
             await self.state.add_transcript("assistant", f"{summary}\n{record.output[:360]}", tier="L2")
@@ -395,6 +462,7 @@ class JarvisDaemon:
     async def _process_text_command_locked(self, cleaned: str, speak: bool = True) -> dict[str, Any]:
 
         self._waking_to_listen = False
+        route_started = time.perf_counter()
         await self.state.add_transcript("user", cleaned)
         await self.state.set_state(JarvisState.THINKING, "Анализирую команду...")
         early_speak_task: asyncio.Task[Any] | None = None
@@ -413,9 +481,30 @@ class JarvisDaemon:
             safe_err = _sanitize_error(exc)
             await self.state.add_log("ERROR", "router", safe_err)
             res_msg = f"Произошла ошибка выполнения, сэр: {safe_err}"
+            await self._persist_interaction_trace(
+                route="ERROR",
+                status="failed",
+                latency_ms=int((time.perf_counter() - route_started) * 1000),
+                tokens=0,
+                prompt=cleaned,
+                response=res_msg,
+            )
             await self.state.add_transcript("assistant", res_msg, tier="ERROR")
             await self.state.set_state(JarvisState.IDLE, self._idle_status_text())
             return {"ok": False, "reply": res_msg}
+
+        await self._persist_interaction_trace(
+            route=res.tier,
+            status="awaiting_confirmation" if res.requires_confirmation else "completed",
+            latency_ms=res.latency_ms,
+            tokens=res.tokens,
+            prompt=cleaned,
+            response=res.reply,
+            metadata={
+                "requires_confirmation": res.requires_confirmation,
+                "already_spoken": res.already_spoken,
+            },
+        )
 
         await self.state.add_transcript(
             "assistant",
