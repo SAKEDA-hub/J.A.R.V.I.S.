@@ -111,6 +111,19 @@ ColumnLayout {
                             font.pixelSize: 11
                             wrapMode: Text.WordWrap
                         }
+
+                        Text {
+                            visible: modelData.status === "completed"
+                            text: modelData.quality_status === "passed" ? "Проверка ИИ: ревью и автоматические проверки пройдены"
+                                : modelData.quality_status === "needs_human" ? "Проверка ИИ: требуется ручное внимание"
+                                : modelData.quality_status === "not_applicable" ? "Проверка ИИ: не требовалась"
+                                : "Проверка ИИ: подтверждённый отчёт не найден"
+                            color: modelData.quality_status === "passed" ? theme.success
+                                : modelData.quality_status === "not_applicable" ? theme.textSecondary
+                                : theme.warning
+                            font.pixelSize: 10
+                            wrapMode: Text.WordWrap
+                        }
                     }
                 }
 

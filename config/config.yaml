@@ -64,6 +64,15 @@ router:
   - экспертный режим
   - expert mode
   auto_escalate_coding: true
+memory:
+  enabled: true
+  record_traces: true
+  # Тексты разговоров не сохраняются, пока владелец явно не включит эту опцию.
+  store_trace_content: false
+  retention_days: 90
+sandbox:
+  # OpenCode получает запись только в выбранную папку проекта; off отключает bwrap.
+  opencode_mode: bubblewrap
 ui:
   theme_preset: omarchy_live
   reactor_intensity: 0.85

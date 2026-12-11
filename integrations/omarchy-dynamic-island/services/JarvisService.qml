@@ -7,7 +7,7 @@ Item {
   id: svc
 
   readonly property string runtimeDir: Quickshell.env("XDG_RUNTIME_DIR") || "/tmp"
-  readonly property string jarvisRoot: (Quickshell.env("HOME") || "") + "/jarvis-assistant"
+  readonly property string jarvisRoot: Quickshell.env("JARVIS_ROOT") || "__JARVIS_ROOT__"
   readonly property string ctlBin: jarvisRoot + "/scripts/jarvis-ctl"
   readonly property string launcherBin: jarvisRoot + "/scripts/jarvis"
 

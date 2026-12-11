@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 import shutil
 import time
 import uuid
@@ -12,6 +13,7 @@ from typing import Awaitable, Callable
 import httpx
 
 from jarvis.core.config_manager import ConfigManager
+from jarvis.core.memory_store import LocalMemoryStore, project_root_for
 from jarvis.core.state import BackgroundTaskRecord, RuntimeState
 from jarvis.router.opencode_client import resolve_opencode_workspace, run_opencode
 
@@ -24,10 +26,51 @@ class Tier2HeavyEngine:
         config_manager: ConfigManager,
         state: RuntimeState,
         on_task_finished: Callable[[BackgroundTaskRecord], Awaitable[None]],
+        memory_store: LocalMemoryStore | None = None,
     ) -> None:
         self._cfg = config_manager
         self._state = state
         self._on_finished = on_task_finished
+        self._memory = memory_store
+
+    @staticmethod
+    def _quality_status(output: str) -> str:
+        lines = [line.strip() for line in output.splitlines() if line.strip()]
+        if not lines:
+            return "unknown"
+        match = re.fullmatch(
+            r"JARVIS_QUALITY_STATUS:\s*(PASS|NEEDS_HUMAN|NOT_APPLICABLE)",
+            lines[-1],
+            flags=re.IGNORECASE,
+        )
+        if not match:
+            return "unknown"
+        return {
+            "PASS": "passed",
+            "NEEDS_HUMAN": "needs_human",
+            "NOT_APPLICABLE": "not_applicable",
+        }[match.group(1).upper()]
+
+    async def _persist_task(self, record: BackgroundTaskRecord) -> None:
+        if self._memory is None:
+            return
+        try:
+            await self._memory.record_task(
+                task_id=record.id,
+                project_path=record.project_path,
+                provider=record.provider,
+                status=record.status,
+                quality_status=record.quality_status,
+                started_at=record.started_at,
+                finished_at=record.finished_at,
+                prompt=record.prompt,
+                response=record.output or record.error,
+                metadata={"log_count": len(record.logs)},
+            )
+        except Exception as exc:
+            await self._state.add_log(
+                "WARN", "memory", f"Не удалось сохранить след задачи ({type(exc).__name__})."
+            )
 
     def _default_workspace(self) -> str:
         workspaces = self._cfg.permissions.get("allowed_workspaces", ["~/Work"])
@@ -42,15 +85,18 @@ class Tier2HeavyEngine:
         provider = str(router_cfg.get("tier2_provider", "claude_cli")).lower()
         user_title = str(self._cfg.config.get("persona", {}).get("user_title", "сэр"))
 
+        project = self._memory.current_project() if self._memory else None
         record = BackgroundTaskRecord(
             id=uuid.uuid4().hex[:8],
             title=title[:80],
             prompt=prompt,
             provider=provider,
             status="running",
+            project_path=str(project) if project else "",
             logs=[f"Задача запущена через {provider}..."],
         )
         await self._state.update_task(record)
+        await self._persist_task(record)
         await self._state.add_log("INFO", "tier2", f"Started background task [{record.id}] {title} ({provider})")
 
         handle = asyncio.create_task(self._run_background(record))
@@ -68,6 +114,7 @@ class Tier2HeavyEngine:
             record.finished_at = time.time()
             record.logs.append("Задача отменена пользователем.")
             await self._state.update_task(record)
+            await self._persist_task(record)
             return True
         return False
 
@@ -79,23 +126,27 @@ class Tier2HeavyEngine:
             else:
                 output = await self._run_cloud_heavy(record, provider)
 
+            record.quality_status = self._quality_status(output) if provider == "opencode_cli" else "unknown"
             record.output = output.strip()[:6000]
             record.status = "completed"
             record.finished_at = time.time()
             record.logs.append("Задача успешно завершена.")
             await self._state.update_task(record)
+            await self._persist_task(record)
             await self._state.add_log("INFO", "tier2", f"Task [{record.id}] completed.")
             await self._on_finished(record)
         except asyncio.CancelledError:
             record.status = "cancelled"
             record.finished_at = time.time()
             await self._state.update_task(record)
+            await self._persist_task(record)
         except Exception as exc:
             record.status = "failed"
             record.error = str(exc)
             record.finished_at = time.time()
             record.logs.append(f"Ошибка: {exc}")
             await self._state.update_task(record)
+            await self._persist_task(record)
             await self._state.add_log("ERROR", "tier2", f"Task [{record.id}] failed: {exc}")
             await self._on_finished(record)
         finally:
@@ -104,17 +155,30 @@ class Tier2HeavyEngine:
     async def _run_cli_agent(self, record: BackgroundTaskRecord, provider: str) -> str:
         if provider == "opencode_cli":
             workspace = resolve_opencode_workspace(self._cfg)
+            record.project_path = str(project_root_for(workspace))
+            prompt = record.prompt
+            if self._memory is not None:
+                try:
+                    memory_context = self._memory.remember_context(record.project_path, record.prompt)
+                    if memory_context:
+                        prompt += "\n\n" + memory_context
+                except Exception as exc:
+                    await self._state.add_log(
+                        "WARN", "memory", f"Не удалось добавить заметки к задаче ({type(exc).__name__})."
+                    )
             record.logs.append(f"OpenCode: оркестратор запущен в {workspace}...")
             await self._state.update_task(record)
+            await self._persist_task(record)
             return await run_opencode(
                 self._cfg,
                 agent="jarvis",
-                prompt=record.prompt,
+                prompt=prompt,
                 title=f"J.A.R.V.I.S.: {record.title}",
                 timeout_seconds=3600,
             )
 
         cwd = self._default_workspace()
+        record.project_path = str(project_root_for(cwd))
         cli_map: dict[str, list[str]] = {
             "claude_cli": ["claude", "-p", record.prompt],
             "codex_cli": ["codex", "exec", record.prompt],

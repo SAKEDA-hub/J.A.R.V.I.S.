@@ -83,6 +83,7 @@ class Tier1FastBrain:
         user_text: str,
         on_action_start: Callable[[str], None] | None = None,
         runtime_context: dict[str, Any] | None = None,
+        memory_context: str = "",
     ) -> Tier1Result:
         router_cfg = self._cfg.config.get("router", {})
         provider = str(router_cfg.get("tier1_provider", "gemini")).lower()
@@ -93,10 +94,12 @@ class Tier1FastBrain:
             include_tools=provider != "opencode_cli",
             runtime_context=runtime_context,
         )
+        if memory_context and provider != "opencode_cli":
+            system_prompt += "\n\n" + memory_context
         history = self._persona.messages(idle_minutes=idle_min)
 
         if provider == "opencode_cli":
-            return await self._ask_opencode(model, system_prompt, history, user_text)
+            return await self._ask_opencode(model, system_prompt, history, user_text, memory_context)
 
         if provider == "gemini":
             api_key = self._cfg.get_secret("GEMINI_API_KEY")
@@ -153,6 +156,7 @@ class Tier1FastBrain:
         system_prompt: str,
         history: list[dict[str, str]],
         user_text: str,
+        memory_context: str = "",
     ) -> Tier1Result:
         """Use read-only voice answers or the isolated browser operator as requested."""
         try:
@@ -183,6 +187,8 @@ class Tier1FastBrain:
                 Для приветствий и обычных вопросов не вызывай инструменты. Используй инструменты только если пользователь
                 прямо спрашивает о конкретном проекте. В таком случае проверь доступные файлы и git-состояние; если данных
                 нет, прямо скажи об этом. Ничего не изменяй и не утверждай, что выполнил действие."""
+                if memory_context:
+                    task_instructions += "\n\n" + memory_context
 
             prompt = textwrap.dedent(
                 f"""\
