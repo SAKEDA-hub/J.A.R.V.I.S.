@@ -61,6 +61,7 @@ public:
     Q_INVOKABLE void toggleMute();
     Q_INVOKABLE void toggleWakeWord();
     Q_INVOKABLE void stopSpeaking();
+    Q_INVOKABLE void abortTask(bool cancelBackground = false);
     Q_INVOKABLE void clearContext();
     Q_INVOKABLE void testVoice(const QString &sampleText = QString());
     Q_INVOKABLE void saveConfigPatch(const QVariantMap &patch);

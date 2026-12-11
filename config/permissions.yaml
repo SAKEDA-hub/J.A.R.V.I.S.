@@ -8,23 +8,33 @@
 # ==============================================================================
 
 security:
-  confirmation_timeout_seconds: 25
+  confirmation_timeout_seconds: 40
   confirm_phrases:
     - "подтверждаю"
     - "подтвердить"
     - "да подтверждаю"
     - "выполняй"
     - "разрешаю"
+    - "давай"
+    - "согласен"
+    - "одобряю"
+    - "да сэр"
+    - "да"
     - "confirm"
     - "yes confirm"
+    - "yes"
+    - "proceed"
   cancel_phrases:
     - "отмена"
     - "отменить"
     - "не надо"
+    - "не выполняй"
     - "стоп"
     - "нет"
     - "cancel"
     - "abort"
+    - "stop"
+    - "no"
   strict_shell_confirm: true          # Require confirmation for unrecognized shell commands
 
 # Directories where Jarvis can freely read/create/edit project files
@@ -59,6 +69,15 @@ categories:
   input_control: "allow"              # Typing dictated text & key shortcuts into active window
   mouse_control: "allow"              # Cursor movement, clicks, and scrolling on screen
   screen_vision: "allow"              # Capturing screen to locate UI elements to click
+  clipboard_control: "allow"          # Reading and copying clipboard text
+  location_access: "allow"            # Geolocation (city/region/timezone) & location preferences
+  network_read: "allow"               # Checking Wi-Fi status, listing & connecting networks
+  network_toggle_off: "confirm"       # Turning off Wi-Fi / disconnecting active network
+  bluetooth_control: "allow"          # Bluetooth status, devices, power & connect/disconnect
+  messenger_read: "allow"             # Reading incoming messenger notifications history
+  messenger_open: "allow"             # Focusing messenger & searching/opening contacts
+  messenger_send: "confirm"           # Sending messages to contacts on your behalf (ALWAYS confirm)
+  sensitive_ui_action: "confirm"      # Irreversible UI clicks (delete account, pay, purchase, format)
   file_read: "allow"                  # Reading files in allowed_workspaces
   file_write_workspace: "allow"       # Creating/editing files in allowed_workspaces
   file_delete: "confirm"              # Deleting any file or folder (ALWAYS confirm)
@@ -69,7 +88,7 @@ categories:
   git_force: "confirm"                # git push --force, git reset --hard
   dev_server: "allow"                 # Starting local dev servers
   shell_safe: "allow"                 # Read-only shell inspection commands
-  shell_general: "allow"              # General/custom shell commands
+  shell_general: "confirm"            # Unrecognized / mutating shell commands (require confirmation)
   system_lock: "allow"                # Lock screen
   system_sleep: "confirm"             # Suspend / sleep laptop
   system_power: "confirm"             # Reboot / shutdown laptop
@@ -95,8 +114,18 @@ allowed_apps:
     policy: "allow"
   - id: "vscode"
     name: "VS Code"
-    aliases: ["код", "вс код", "vscode", "vs code", "редактор"]
+    aliases: ["код", "вс код", "vscode", "vs code", "редактор", "текстовый редактор", "блокнот"]
     command: "code"
+    policy: "allow"
+  - id: "neovim"
+    name: "Neovim"
+    aliases: ["неовим", "neovim", "nvim", "вим", "vim"]
+    command: "xdg-terminal-exec nvim"
+    policy: "allow"
+  - id: "libreoffice"
+    name: "LibreOffice Writer"
+    aliases: ["ворд", "word", "writer", "libreoffice", "либреофис", "документ", "документы"]
+    command: "libreoffice --writer"
     policy: "allow"
   - id: "obsidian"
     name: "Obsidian"
@@ -136,6 +165,7 @@ confirm_patterns:
   - "\\bshred\\b"
   - "\\bsudo\\b"
   - "\\bdoas\\b"
+  - "\\bpkexec\\b"
   - "\\bsystemctl\\s+(stop|restart|disable|mask|reboot|poweroff)"
   - "\\breboot\\b"
   - "\\bpoweroff\\b"
@@ -143,9 +173,19 @@ confirm_patterns:
   - "git\\s+push.*(--force|-f)"
   - "git\\s+reset\\s+--hard"
   - "git\\s+clean\\s+-f"
+  - "\\bkill\\b"
   - "\\bkillall\\b"
   - "\\bpkill\\b"
   - "\\bpacman\\s+-(R|S|U)"
+  - "\\b(?:yay|paru)\\b"
+  - "\\bomarchy\\s+pkg\\s+(add|remove)"
+  - "\\bomarchy\\s+(refresh|reinstall|update)"
+  - "nmcli\\s+radio\\s+wifi\\s+off"
+  - "ip\\s+link\\s+set.*\\bdown\\b"
+  - "\\bcrontab\\b"
+  - "\\biptables\\b"
+  - "\\bufw\\b"
+  - "curl.*-X\\s*(POST|PUT|DELETE)"
   - "\\bchmod\\b"
   - "\\bchown\\b"
   - "\\bmv\\s+.*(/etc|/usr|/boot|\\.config)"

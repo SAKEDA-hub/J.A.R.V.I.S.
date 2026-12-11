@@ -12,10 +12,50 @@ from jarvis.core.phrases import phrase_for_tool, pick_phrase
 from jarvis.tools.registry import ToolRegistry
 
 _COMPLEX_INTENT_RE = re.compile(
-    r"(?:\s+и\s+(?:открой|запусти|напиши|вбей|найди|перенеси|перейди|закрой|включи|поставь|нажми|кликни)"
-    r"|\b(?:напиши|напечатай|вбей|введи|вставь|найди\s+в|загугли|поищи|сайт|ютуб|youtube|гугл|google|гитхаб|github|вк|vk|твич|twitch|chatgpt"
-    r"|нажми|кликни|щелкни|щёлкни|прокрути|пролистай|мышк\w*|мышь|что\s+на\s+экране|посмотри\s+на\s+экран)\b)",
+    r"(?:\s+и\s+(?:открой|запусти|напиши|впиши|вбей|найди|перенеси|перейди|закрой|включи|поставь|нажми|кликни|ответь)"
+    r"|\b(?:напиши|напечатай|впиши|заполни|вбей|введи|вставь|ответь|найди\s+(?:в|контакт)|загугли|поищи|сайт|ютуб|youtube|гугл|google|гитхаб|github|вк|vk|твич|twitch|chatgpt"
+    r"|нажми|кликни|щелкни|щёлкни|прокрути|пролистай|мышк\w*|мышь|курсор\w*|перетащ\w*|буфер\w*|скопируй|блютуз|bluetooth|вайфай|wi-?fi"
+    r"|что\s+на\s+экране|посмотри\s+на\s+экран)\b)",
     re.IGNORECASE | re.UNICODE,
+)
+
+_STOP_PHRASES: frozenset[str] = frozenset(
+    {
+        "стоп",
+        "отмена",
+        "отмени",
+        "отменить",
+        "хватит",
+        "прерви",
+        "прервать",
+        "остановись",
+        "останови",
+        "замолчи",
+        "тихо",
+        "тишина",
+        "заткнись",
+        "stop",
+        "cancel",
+        "abort",
+        "quiet",
+        "silence",
+    }
+)
+
+_JARVIS_SHUTDOWN_PHRASES: tuple[str, ...] = (
+    "шатдаун",
+    "шат даун",
+    "выключись",
+    "отключись",
+    "выключи джарвиса",
+    "выключить джарвиса",
+    "останови джарвиса",
+    "отключи джарвиса",
+    "заверши работу джарвиса",
+    "заверши работу",
+    "shutdown jarvis",
+    "shut down jarvis",
+    "kill jarvis",
 )
 
 _WAKE_PREFIX_RE = re.compile(
@@ -34,7 +74,9 @@ _POLITE_SUFFIX_RE = re.compile(r"[\s,]+(?:пожалуйста|плиз|please)$
 # Informational questions must never trigger destructive/state-mutating Tier 0 actions
 _IS_INFO_QUESTION_RE = re.compile(
     r"^(?:почему|зачем|как\s+(?!дела\b)|каким\s+образом|что\s+такое|кто\s+такой|кто\s+такая|"
-    r"объясни|расскажи|подскажи\s+как|сколько\s+у\s+меня|где\s+находится|why\b|how\s+to\b|what\s+is\b)",
+    r"какой|какая|какие|какое|сколько|когда|где|кто|что|можно\s+ли|правда\s+ли|в\s+ч[её]м|чем\s+отличается|"
+    r"объясни|расскажи|подскажи|переведи|посчитай|реши|"
+    r"why\b|how\s+to\b|how\s+do\b|what\b|who\b|where\b|when\b|which\b|explain\b|tell\s+me\b)",
     re.IGNORECASE | re.UNICODE,
 )
 
@@ -211,6 +253,32 @@ class Tier0Rules:
         if re.fullmatch(r"(?:джарвис|джадис|джарвіс|чарвис|жарвис|jarvis)", low):
             return True
 
+        words_set = set(low.split())
+        if low in _STOP_PHRASES or (words_set and words_set.issubset(_STOP_PHRASES)):
+            return True
+
+        if any(p in low for p in _JARVIS_SHUTDOWN_PHRASES) and not any(
+            hw in low for hw in ("компьютер", "ноутбук", "пк", "систему", "laptop", "computer")
+        ):
+            return True
+
+        if any(
+            p in low
+            for p in (
+                "кто мне писал",
+                "кто написал",
+                "что мне написали",
+                "открой его",
+                "открой её",
+                "открой это сообщение",
+                "открой сообщение",
+                "открой последнего",
+                "открой чат с ним",
+                "проверь сообщения",
+            )
+        ):
+            return True
+
         for cmd in self._cfg.commands.get("commands", []):
             if not cmd.get("enabled", True):
                 continue
@@ -242,8 +310,14 @@ class Tier0Rules:
         ):
             return True
 
+        if any(p in low for p in ("где я нахожусь", "моё местоположение", "мое местоположение", "в каком я городе", "where am i")):
+            return True
+
         if self._is_info_question(low):
             return False
+
+        if any(p in low for p in ("ночной свет", "ночной режим экрана", "фильтр синего", "night light", "nightlight")):
+            return True
 
         if any(w in low for w in ("громче", "тише", "без звука", "выключи звук", "включи звук", "заглуши", "mute", "unmute")):
             return True
@@ -286,6 +360,61 @@ class Tier0Rules:
         # 0. Standalone wake-word call ("Джарвис") -> instant Iron Man acknowledgement
         if re.fullmatch(r"(?:джарвис|джадис|джарвіс|чарвис|жарвис|jarvis)", low):
             return Tier0Match(True, pick_phrase("wake", title=title))
+
+        # 0b. Instant local Stop / Cancel / Quiet (never waste LLM tokens or joke on "отмена"!)
+        words_set = set(low.split())
+        if low in _STOP_PHRASES or (words_set and words_set.issubset(_STOP_PHRASES)):
+            await self._tools.execute("abort_current_task", {})
+            return Tier0Match(True, f"Остановлено, {title}.")
+
+        # 0c. Voice shutdown of J.A.R.V.I.S. daemon itself (separate from laptop shutdown!)
+        if any(p in low for p in _JARVIS_SHUTDOWN_PHRASES) and not any(
+            hw in low for hw in ("компьютер", "ноутбук", "пк", "систему", "laptop", "computer")
+        ):
+            outcome = await self._tools.execute("shutdown_jarvis", {})
+            return Tier0Match(True, outcome.message or f"Отключаюсь, {title}.")
+
+        # 0d. Instant messenger inbox & "open last sender" shortcuts
+        if any(
+            p in low
+            for p in (
+                "кто мне писал",
+                "кто написал",
+                "что мне написали",
+                "последние сообщения",
+                "входящие сообщения",
+                "проверь сообщения",
+                "есть новые сообщения",
+            )
+        ):
+            outcome = await self._tools.execute("list_incoming_messages", {})
+            return Tier0Match(True, outcome.message, outcome.requires_confirmation)
+
+        if any(
+            p in low
+            for p in (
+                "открой его",
+                "открой её",
+                "открой ее",
+                "открой это сообщение",
+                "открой сообщение",
+                "открой последнего",
+                "открой чат с ним",
+                "открой чат с ней",
+                "открой переписку с ним",
+                "покажи это сообщение",
+            )
+        ):
+            outcome = await self._tools.execute("open_last_message", {})
+            return Tier0Match(True, outcome.message, outcome.requires_confirmation)
+
+        if any(p in low for p in ("не озвучивай сообщения", "выключи озвучку сообщений", "отключи озвучку сообщений")):
+            outcome = await self._tools.execute("toggle_message_announcements", {"enabled": False})
+            return Tier0Match(True, outcome.message, outcome.requires_confirmation)
+
+        if any(p in low for p in ("озвучивай сообщения", "включи озвучку сообщений")):
+            outcome = await self._tools.execute("toggle_message_announcements", {"enabled": True})
+            return Tier0Match(True, outcome.message, outcome.requires_confirmation)
 
         # Let Tier 1 LLM think flexibly on compound/multi-step, website, or typing commands!
         if _COMPLEX_INTENT_RE.search(low):
@@ -380,9 +509,67 @@ class Tier0Rules:
             outcome = await self._tools.execute("get_weather", {"city": city})
             return Tier0Match(True, outcome.message, outcome.requires_confirmation)
 
-        # Informational questions ("как закрыть окно", "почему пропадает звук") must go to Tier 1 LLM!
+        # 5b. Location query shortcut (safe informational lookup)
+        if any(
+            p in low
+            for p in (
+                "где я нахожусь",
+                "где я сейчас",
+                "моё местоположение",
+                "мое местоположение",
+                "в каком я городе",
+                "какой мой город",
+                "моя геолокация",
+                "where am i",
+                "my location",
+            )
+        ):
+            outcome = await self._tools.execute("get_location", {})
+            return Tier0Match(True, outcome.message, outcome.requires_confirmation)
+
+        # Informational questions ("как закрыть окно", "какая скорость звука") must go to Tier 1 LLM!
         if self._is_info_question(low):
             return Tier0Match(handled=False)
+
+        # 5c. Night light toggle
+        if any(p in low for p in ("ночной свет", "ночной режим экрана", "фильтр синего", "night light", "nightlight")):
+            outcome = await self._tools.execute("toggle_nightlight", {})
+            reply = (
+                pick_phrase("media", title=title)
+                if (outcome.ok and not outcome.requires_confirmation)
+                else outcome.message
+            )
+            return Tier0Match(True, reply, outcome.requires_confirmation)
+
+        # 5d. Quick voice timer / reminder ("поставь таймер на 5 минут", "напомни через 10 минут ...")
+        timer_match = re.match(
+            r"^(?:(?:поставь|заведи|установи)\s+таймер\s+(?:на\s+)?|таймер\s+(?:на\s+)?|напомни\s+через\s+)"
+            r"(\d{1,3}|[а-яё]+)\s*(секунд\w*|сек\b|минут\w*|мин\b|час\w*)"
+            r"(?:\s+(?:чтобы\s+|про\s+|о\s+)?(.+))?$",
+            low,
+        )
+        if timer_match:
+            qty = self._extract_int(timer_match.group(1))
+            unit = timer_match.group(2)
+            label = (timer_match.group(3) or "Таймер").strip()
+            if qty and qty > 0:
+                mult = 3600 if unit.startswith("час") else (60 if unit.startswith("мин") else 1)
+                outcome = await self._tools.execute("set_timer", {"seconds": qty * mult, "label": label})
+                return Tier0Match(True, outcome.message, outcome.requires_confirmation)
+
+        # 5e. Quick focus existing window ("переключись на телеграм / браузер / код")
+        focus_match = re.match(r"^(?:переключись|перейди|фокус)\s+на\s+(?:окно\s+)?(.+)$", low)
+        if focus_match and not self._extract_workspace(low):
+            target_win = focus_match.group(1).strip()
+            if target_win and len(target_win.split()) <= 3:
+                outcome = await self._tools.execute("focus_window", {"query": target_win})
+                if outcome.ok:
+                    reply = (
+                        pick_phrase("window", title=title)
+                        if not outcome.requires_confirmation
+                        else outcome.message
+                    )
+                    return Tier0Match(True, reply, outcome.requires_confirmation)
 
         # 6. Volume control (PipeWire wpctl)
         if any(w in low for w in ("громкость", "звук", "volume", "тише", "громче", "без звука", "mute")):

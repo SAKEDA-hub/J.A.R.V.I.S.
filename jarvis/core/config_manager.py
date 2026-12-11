@@ -77,11 +77,13 @@ class ConfigManager:
         self.permissions: dict[str, Any] = {}
         self.commands: dict[str, Any] = {}
         self.secrets: dict[str, str] = {}
+        self._config_mtime_ns: int = 0
 
         self.reload_all()
 
     def reload_all(self) -> None:
         self.config = self._load_yaml(self.config_path)
+        self._config_mtime_ns = self.config_path.stat().st_mtime_ns if self.config_path.exists() else 0
         self.permissions = self._load_yaml(self.permissions_path)
         self.commands = self._load_yaml(self.commands_path)
         self.secrets = self._load_env()
@@ -136,8 +138,13 @@ class ConfigManager:
         return result
 
     def save_config_patch(self, patch: dict[str, Any]) -> dict[str, Any]:
+        if self.config_path.exists():
+            disk_mtime = self.config_path.stat().st_mtime_ns
+            if disk_mtime != self._config_mtime_ns:
+                self.config = self._load_yaml(self.config_path)
         self.config = deep_merge(self.config, patch)
         self._save_yaml(self.config_path, self.config)
+        self._config_mtime_ns = self.config_path.stat().st_mtime_ns if self.config_path.exists() else 0
         return deepcopy(self.config)
 
     def save_permissions(self, permissions: dict[str, Any]) -> dict[str, Any]:
@@ -184,7 +191,7 @@ class ConfigManager:
             default_flow_style=False,
             width=100,
         )
-        atomic_write_text(path, dumped)
+        atomic_write_text(path, dumped, mode=0o644)
 
     def resolve_path(self, raw_path: str) -> Path:
         p = Path(os.path.expandvars(os.path.expanduser(raw_path)))

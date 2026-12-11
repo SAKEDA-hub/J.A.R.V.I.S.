@@ -65,7 +65,7 @@ ApplicationWindow {
     Shortcut {
         sequence: "Escape"
         context: Qt.ApplicationShortcut
-        onActivated: jarvis.stopSpeaking()
+        onActivated: jarvis.abortTask(false)
     }
     Shortcut { sequence: "Ctrl+1"; context: Qt.ApplicationShortcut; onActivated: win.currentTab = 0 }
     Shortcut { sequence: "Ctrl+2"; context: Qt.ApplicationShortcut; onActivated: win.currentTab = 1 }

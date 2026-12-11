@@ -19,8 +19,8 @@ from jarvis.tools.registry import ToolRegistry
 # Multi-step phrases where step 1 tool execution must feed results back to LLM for step 2+
 _MULTI_STEP_RE = re.compile(
     r"(?:\b(?:потом|затем|после\s+этого|после\s+чего|а\s+потом|и\s+нажми|и\s+кликни|"
-    r"и\s+напиши|и\s+введи|и\s+скажи|и\s+посмотри|и\s+проверь|и\s+закрой|и\s+открой|"
-    r"then|and\s+click|and\s+type|and\s+tell)\b)",
+    r"и\s+напиши|и\s+впиши|и\s+введи|и\s+скажи|и\s+посмотри|и\s+проверь|и\s+закрой|и\s+открой|"
+    r"и\s+найди|впиши\s+в|напиши\s+в|введи\s+в|then|and\s+click|and\s+type|and\s+tell)\b)",
     re.IGNORECASE | re.UNICODE,
 )
 
@@ -86,7 +86,7 @@ class Tier1FastBrain:
     ) -> Tier1Result:
         router_cfg = self._cfg.config.get("router", {})
         provider = str(router_cfg.get("tier1_provider", "gemini")).lower()
-        model = str(router_cfg.get("tier1_model") or "gemini-3.1-flash-lite").strip()
+        model = str(router_cfg.get("tier1_model") or "gemini-flash-lite-latest").strip()
         idle_min = float(self._cfg.config.get("general", {}).get("context_idle_timeout_minutes", 12))
         system_prompt = self._persona.build_system_prompt(
             self._cfg.config,
@@ -119,7 +119,7 @@ class Tier1FastBrain:
         if self._cfg.get_secret("GEMINI_API_KEY"):
             return await self._ask_gemini(
                 self._cfg.get_secret("GEMINI_API_KEY"),
-                "gemini-3.1-flash-lite",
+                "gemini-flash-lite-latest",
                 system_prompt,
                 history,
                 user_text,
@@ -224,9 +224,16 @@ class Tier1FastBrain:
         primary_model: str,
         payload: dict[str, Any],
     ) -> tuple[httpx.Response | None, str]:
-        """Try primary Gemini model, automatically falling back on 429/503/timeout."""
-        candidates = [primary_model]
-        for fb in ("gemini-3.1-flash-lite", "gemini-3.5-flash-lite", "gemini-flash-lite-latest"):
+        """Try primary Gemini model, automatically falling back on 404/429/503/timeout."""
+        candidates: list[str] = []
+        if primary_model and primary_model != "gemini-3.1-flash-lite":
+            candidates.append(primary_model)
+        for fb in (
+            "gemini-flash-lite-latest",
+            "gemini-3.5-flash-lite",
+            "gemini-3-flash-preview",
+            "gemini-3.1-flash-lite-preview",
+        ):
             if fb not in candidates:
                 candidates.append(fb)
         client = self._get_client()
@@ -235,6 +242,12 @@ class Tier1FastBrain:
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{cand}:generateContent"
             try:
                 resp = await client.post(url, params={"key": api_key}, json=payload)
+                if resp.status_code == 400 and "thinking" in resp.text.lower():
+                    alt_payload = dict(payload)
+                    gen_cfg = dict(payload.get("generationConfig") or {})
+                    gen_cfg.pop("thinkingConfig", None)
+                    alt_payload["generationConfig"] = gen_cfg
+                    resp = await client.post(url, params={"key": api_key}, json=alt_payload)
             except httpx.HTTPError as exc:
                 last_err = f"{cand}: {type(exc).__name__}"
                 continue
@@ -264,12 +277,16 @@ class Tier1FastBrain:
         title = str(self._cfg.config.get("persona", {}).get("user_title", "сэр"))
         is_multi_step = bool(_MULTI_STEP_RE.search(user_text))
 
-        for _step in range(6):
+        for _step in range(10):
             payload = {
                 "systemInstruction": {"parts": [{"text": system_prompt}]},
                 "contents": contents,
                 "tools": tool_decls,
-                "generationConfig": {"temperature": 0.3, "maxOutputTokens": 512},
+                "generationConfig": {
+                    "temperature": 0.3,
+                    "maxOutputTokens": 1024,
+                    "thinkingConfig": {"thinkingLevel": "MINIMAL"},
+                },
             }
             resp, fb_err = await self._post_gemini_with_fallback(api_key, model, payload)
             if resp is None:

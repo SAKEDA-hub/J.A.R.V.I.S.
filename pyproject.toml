@@ -26,6 +26,9 @@ stt-local = [
     # faster-whisper 1.2.1 passes metadata_errors to av.open(); PyAV 19 removed it.
     "av<19",
 ]
+tts-local = [
+    "piper-tts>=1.2.0",
+]
 wakeword = [
     "openwakeword>=0.6.0",
 ]

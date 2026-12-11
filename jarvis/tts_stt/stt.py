@@ -18,8 +18,11 @@ import numpy as np
 from jarvis.core.config_manager import ConfigManager
 
 _WHISPER_INITIAL_PROMPT_RU = (
-    "Джарвис, открой браузер, терминал, воркспейс, пятое окно, "
-    "громкость, яркость, пауза, закрой окно, выключи, подтверждаю, отмена."
+    "Джарвис, открой браузер, терминал, телеграм, дискорд, ватсап, воркспейс, пятое окно, "
+    "напиши сообщение, открой чат, кто написал, открой его, ответь ему, "
+    "напиши, впиши, нажми, кликни, прокрути, курсор, погода, где я нахожусь, "
+    "буфер обмена, найди, напомни, таймер, блютуз, вайфай, ночной свет, "
+    "громкость, яркость, пауза, закрой окно, стоп, выключись, шатдаун, подтверждаю, отмена."
 )
 
 # Common Russian Whisper hallucinations produced on background noise or short clicks
@@ -177,19 +180,16 @@ class STTEngine:
                 model_size=whisper_model,
                 compute_type=str(stt_cfg.get("whisper_compute_type", "int8")),
                 language=language,
+                beam_size=2,
             )
 
-        if provider == "auto" and self.has_local_whisper() and whisper_model not in ("tiny", "tiny.en"):
-            return await self._transcribe_faster_whisper(
-                wav_bytes,
-                model_size=whisper_model,
-                compute_type=str(stt_cfg.get("whisper_compute_type", "int8")),
-                language=language,
-            )
-
+        # In auto mode: prefer fast Gemini STT for high-accuracy Russian/English dictation & contact names,
+        # automatically falling back to local faster-whisper (beam_size=2) if offline or rate-limited.
         if provider in ("auto", "gemini") and self._cfg.get_secret("GEMINI_API_KEY"):
             try:
-                return await self._transcribe_gemini(wav_bytes, language)
+                res = await self._transcribe_gemini(wav_bytes, language)
+                if res:
+                    return res
             except Exception:
                 if self.has_local_whisper():
                     return await self._transcribe_faster_whisper(
@@ -197,8 +197,18 @@ class STTEngine:
                         model_size=whisper_model,
                         compute_type=str(stt_cfg.get("whisper_compute_type", "int8")),
                         language=language,
+                        beam_size=2,
                     )
                 raise
+
+        if provider == "auto" and self.has_local_whisper():
+            return await self._transcribe_faster_whisper(
+                wav_bytes,
+                model_size=whisper_model,
+                compute_type=str(stt_cfg.get("whisper_compute_type", "int8")),
+                language=language,
+                beam_size=2,
+            )
 
         if provider in ("auto", "openai_whisper"):
             if self._cfg.get_secret("GROQ_API_KEY"):
@@ -228,6 +238,7 @@ class STTEngine:
         model_size: str,
         compute_type: str,
         language: str,
+        beam_size: int = 1,
     ) -> str:
         def _sync() -> str:
             model = self._ensure_whisper(model_size, compute_type)
@@ -239,7 +250,7 @@ class STTEngine:
             segments, _ = model.transcribe(
                 audio,
                 language=lang_arg,
-                beam_size=1,
+                beam_size=beam_size,
                 best_of=1,
                 temperature=0.0,
                 vad_filter=True,
@@ -259,10 +270,13 @@ class STTEngine:
         b64 = base64.b64encode(wav_bytes).decode("ascii")
         prompt = (
             f"Точно расшифруй голосовую команду из аудио (основной язык: {language}). "
-            "Возможные слова: Джарвис, браузер, телеграм, ютуб, воркспейс, рабочий стол, перенеси окно, напиши, открой. "
+            "Возможные слова: Джарвис, браузер, телеграм, дискорд, ватсап, вк, ютуб, воркспейс, "
+            "рабочий стол, напиши сообщение, открой чат, кто написал, открой его, ответь ему, "
+            "впиши, кликни, перенеси окно, стоп, шатдаун, выключись, подтверждаю, отмена. "
+            "Сохраняй имена контактов и диктуемый текст максимально точно. "
             "Верни ТОЛЬКО произнесённый текст без пояснений и кавычек. Если речи нет или только шум, верни пустую строку."
         )
-        payload = {
+        payload: dict[str, Any] = {
             "contents": [
                 {
                     "role": "user",
@@ -272,15 +286,31 @@ class STTEngine:
                     ],
                 }
             ],
-            "generationConfig": {"temperature": 0.0, "maxOutputTokens": 256},
+            "generationConfig": {
+                "temperature": 0.0,
+                "maxOutputTokens": 256,
+                "thinkingConfig": {"thinkingLevel": "MINIMAL"},
+            },
         }
-        models = ("gemini-3.1-flash-lite", "gemini-3.5-flash-lite", "gemini-flash-lite-latest")
+        models = ("gemini-flash-lite-latest", "gemini-3.5-flash-lite", "gemini-3.5-transcribe")
         client = self._get_client()
         last_err = ""
         for model in models:
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+            req_payload = dict(payload)
+            if "transcribe" in model:
+                req_payload = {
+                    "contents": payload["contents"],
+                    "generationConfig": {"temperature": 0.0, "maxOutputTokens": 256},
+                }
             try:
-                resp = await client.post(url, params={"key": api_key}, json=payload)
+                resp = await client.post(url, params={"key": api_key}, json=req_payload)
+                if resp.status_code == 400 and "thinking" in resp.text.lower():
+                    fallback_payload = {
+                        "contents": payload["contents"],
+                        "generationConfig": {"temperature": 0.0, "maxOutputTokens": 256},
+                    }
+                    resp = await client.post(url, params={"key": api_key}, json=fallback_payload)
             except httpx.HTTPError as exc:
                 last_err = f"{model} {type(exc).__name__}"
                 continue

@@ -37,12 +37,28 @@ class SafetyGuard:
         "date",
         "uptime",
         "uname",
+        "hostname",
+        "timedatectl",
         "df",
+        "du ",
         "free",
+        "lsblk",
+        "sensors",
+        "ps",
+        "ss ",
+        "ip ",
+        "stat ",
+        "file ",
+        "which ",
+        "whereis ",
+        "echo ",
         "cat ",
         "head ",
         "tail ",
         "wc ",
+        "find ",
+        "rg ",
+        "grep ",
         "git status",
         "git log",
         "git diff",
@@ -52,6 +68,17 @@ class SafetyGuard:
         "brightnessctl ",
         "pactl ",
         "grim ",
+        "nmcli radio",
+        "nmcli dev",
+        "nmcli connection show",
+        "bluetoothctl show",
+        "bluetoothctl devices",
+        "pacman -Q",
+        "pacman -Si",
+        "omarchy version",
+        "omarchy commands",
+        "omarchy theme",
+        "omarchy reminder",
     )
 
     def __init__(self, config_manager: ConfigManager, max_audit: int = 200) -> None:
@@ -240,12 +267,28 @@ class SafetyGuard:
             return self.evaluate_category("shell_general", details=cmd)
         return SafetyVerdict(Decision.ALLOW, "shell_general", "Разрешено политикой.", details=cmd)
 
-    def matches_confirm_phrase(self, text: str) -> bool:
-        low = text.strip().lower()
-        phrases = [str(p).lower() for p in self.perms.get("security", {}).get("confirm_phrases", [])]
-        return any(p and (low == p or p in low) for p in phrases)
+    @staticmethod
+    def _phrase_matches(text: str, phrase: str) -> bool:
+        p = phrase.strip().lower()
+        if not p:
+            return False
+        if text == p:
+            return True
+        # Short single-word phrases (e.g. "да", "нет", "yes", "no") require strict word boundaries
+        if len(p) <= 4 or " " not in p:
+            return bool(re.search(rf"(?<!\w){re.escape(p)}(?!\w)", text, flags=re.UNICODE))
+        return p in text
 
     def matches_cancel_phrase(self, text: str) -> bool:
-        low = text.strip().lower()
+        low = re.sub(r"[?!.,;]+", " ", text.strip().lower())
+        low = re.sub(r"\s+", " ", low).strip()
         phrases = [str(p).lower() for p in self.perms.get("security", {}).get("cancel_phrases", [])]
-        return any(p and (low == p or p in low) for p in phrases)
+        return any(self._phrase_matches(low, p) for p in phrases)
+
+    def matches_confirm_phrase(self, text: str) -> bool:
+        if self.matches_cancel_phrase(text):
+            return False
+        low = re.sub(r"[?!.,;]+", " ", text.strip().lower())
+        low = re.sub(r"\s+", " ", low).strip()
+        phrases = [str(p).lower() for p in self.perms.get("security", {}).get("confirm_phrases", [])]
+        return any(self._phrase_matches(low, p) for p in phrases)

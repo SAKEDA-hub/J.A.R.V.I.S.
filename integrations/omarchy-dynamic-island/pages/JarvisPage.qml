@@ -95,7 +95,7 @@ Page {
           : (page.j.lastReply !== "" && !page.j.dropDown && page.j.state === "idle" ? page.j.lastReply : page.j.status)
         font.pixelSize: 12
         color: Theme.secondary
-        maximumLineCount: 2
+        maximumLineCount: 4
         wrapMode: Text.WordWrap
       }
     }
@@ -123,9 +123,35 @@ Page {
       }
     }
 
-    // Compact action row (hidden while auto-dropped for pure clean listening look, shown when opened manually or offline)
+    // Mid-task Abort & Shutdown Row (visible immediately whenever Jarvis is busy)
     Row {
-      visible: !page.j.hasPending && (!page.j.dropDown || island.openedBy !== "jarvis")
+      visible: page.j.alive && !page.j.hasPending && page.j.busy
+      width: parent.width
+      spacing: 8
+
+      IslandButton {
+        width: (parent.width - 8) / 2
+        size: 36
+        fontSize: 13
+        text: "Прервать"
+        tint: Theme.red
+        prominent: true
+        onClicked: page.j.abortTask()
+      }
+
+      IslandButton {
+        width: (parent.width - 8) / 2
+        size: 36
+        fontSize: 13
+        text: "Шатдаун"
+        tint: Theme.red
+        onClicked: page.j.shutdownCore()
+      }
+    }
+
+    // Compact action row (idle or offline)
+    Row {
+      visible: !page.j.hasPending && !page.j.busy
       width: parent.width
       spacing: 8
 
@@ -133,7 +159,7 @@ Page {
         width: page.j.alive ? (parent.width - 16) / 3 : parent.width
         size: 34
         fontSize: 13
-        text: !page.j.alive ? "Запустить ядро" : (page.j.state === "listening" ? "Стоп" : "Говорить")
+        text: !page.j.alive ? "Запустить ядро" : "Говорить"
         tint: page.coreColor
         prominent: true
         onClicked: page.j.toggleTalk()
@@ -153,9 +179,10 @@ Page {
         visible: page.j.alive
         width: (parent.width - 16) / 3
         size: 34
-        fontSize: 13
-        text: "Тишина"
-        onClicked: page.j.stopSpeaking()
+        fontSize: 12
+        text: "Шатдаун"
+        tint: Theme.red
+        onClicked: page.j.shutdownCore()
       }
     }
   }

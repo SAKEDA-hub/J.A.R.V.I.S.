@@ -26,6 +26,12 @@ ScrollView {
                 sound_effects: sfxToggle.checked,
                 context_idle_timeout_minutes: Math.round(ctxTimeout.value)
             },
+            location: {
+                auto_detect: locAutoToggle.checked,
+                city: locCityInput.text.trim(),
+                district: locDistrictInput.text.trim(),
+                region: locRegionInput.text.trim()
+            },
             persona: {
                 user_title: userTitleInput.text.trim() || "сэр",
                 sarcasm_level: Math.round(sarcasmSlider.value),
@@ -246,6 +252,38 @@ ScrollView {
                     }
                 }
 
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 10
+                    CheckBox {
+                        id: locAutoToggle
+                        text: "Авто-геолокация"
+                        checked: root.cfgGet("location", "auto_detect", true)
+                        Material.accent: theme.accent
+                    }
+                    TextField {
+                        id: locCityInput
+                        Layout.fillWidth: true
+                        placeholderText: "Город (пусто = авто)"
+                        text: root.cfgGet("location", "city", "")
+                        color: theme.textPrimary
+                    }
+                    TextField {
+                        id: locDistrictInput
+                        Layout.fillWidth: true
+                        placeholderText: "Район"
+                        text: root.cfgGet("location", "district", "")
+                        color: theme.textPrimary
+                    }
+                    TextField {
+                        id: locRegionInput
+                        Layout.fillWidth: true
+                        placeholderText: "Регион / область"
+                        text: root.cfgGet("location", "region", "")
+                        color: theme.textPrimary
+                    }
+                }
+
                 TextArea {
                     id: customPromptArea
                     Layout.fillWidth: true
@@ -292,7 +330,7 @@ ScrollView {
 
                 Text {
                     Layout.fillWidth: true
-                    text: "1) Горячие клавиши Hyprland (вставь вручную в ~/.config/hypr/bindings.conf при желании):"
+                    text: "1) Горячие клавиши Hyprland (Omarchy Lua — ~/.config/hypr/bindings.lua):"
                     color: theme.textSecondary
                     font.pixelSize: 12
                 }
@@ -310,7 +348,7 @@ ScrollView {
                         Text {
                             id: hyprCode
                             Layout.fillWidth: true
-                            text: "bind = SUPER, J, exec, ~/jarvis-assistant/scripts/jarvis-ctl ptt\nbind = SUPER SHIFT, J, exec, ~/jarvis-assistant/scripts/jarvis ui"
+                            text: "local jarvis = (os.getenv(\"HOME\") or \"\") .. \"/jarvis-assistant\"\no.bind(\"SUPER + ALT + J\", \"J.A.R.V.I.S. Voice\", jarvis .. \"/scripts/jarvis-ctl ptt\")\no.bind(\"SUPER + SHIFT + J\", \"J.A.R.V.I.S. Studio\", jarvis .. \"/scripts/jarvis detach\")\no.bind(\"SUPER + CTRL + J\", \"J.A.R.V.I.S. Abort Task\", jarvis .. \"/scripts/jarvis-ctl abort --all\")\no.bind(\"SUPER + CTRL + SHIFT + J\", \"J.A.R.V.I.S. Shutdown\", jarvis .. \"/scripts/jarvis-ctl shutdown\")"
                             color: theme.accent
                             font.family: "monospace"
                             font.pixelSize: 11

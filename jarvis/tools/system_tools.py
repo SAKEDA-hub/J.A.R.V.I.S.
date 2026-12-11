@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import atexit
+import datetime as dt
 import fcntl
 import json
 import os
@@ -10,6 +12,7 @@ import re
 import shlex
 import shutil
 import struct
+import threading
 import time
 import urllib.parse
 from pathlib import Path
@@ -38,7 +41,21 @@ _COMMON_APP_ALIASES: dict[str, list[str]] = {
     "вс код": ["code"],
     "vscode": ["code"],
     "vs code": ["code"],
-    "редактор": ["code"],
+    "редактор": ["code", "xdg-terminal-exec nvim"],
+    "текстовый редактор": ["code", "libreoffice --writer", "xdg-terminal-exec nvim"],
+    "блокнот": ["code", "obsidian", "xdg-terminal-exec nvim"],
+    "неовим": ["xdg-terminal-exec nvim", "foot nvim"],
+    "neovim": ["xdg-terminal-exec nvim", "foot nvim"],
+    "nvim": ["xdg-terminal-exec nvim", "foot nvim"],
+    "вим": ["xdg-terminal-exec vim", "foot vim"],
+    "vim": ["xdg-terminal-exec vim", "foot vim"],
+    "нано": ["xdg-terminal-exec nano", "foot nano"],
+    "nano": ["xdg-terminal-exec nano", "foot nano"],
+    "либреофис": ["libreoffice --writer"],
+    "libreoffice": ["libreoffice --writer"],
+    "ворд": ["libreoffice --writer"],
+    "word": ["libreoffice --writer"],
+    "документ": ["libreoffice --writer"],
     "обсидиан": ["obsidian"],
     "obsidian": ["obsidian"],
     "заметки": ["obsidian"],
@@ -430,12 +447,30 @@ async def open_url(url: str = "", search_query: str = "", workspace: str = "") -
     query = search_query.strip()
 
     target = ""
-    if query:
+    if raw_url and re.match(r"^https?://", raw_url, re.IGNORECASE) and (
+        "?" in raw_url or len(urllib.parse.urlparse(raw_url).path.strip("/")) > 0
+    ):
+        # Full concrete URL (including already-formatted search URL) — use directly
+        target = raw_url
+    elif query:
         low_u = raw_url.lower()
+        clean_q = re.sub(
+            r"\b(?:youtube|ютуб|ютьюб|google|гугл|яндекс|yandex|wikipedia|википедия)\b",
+            "",
+            query,
+            flags=re.IGNORECASE | re.UNICODE,
+        ).strip()
+        clean_q = re.sub(r"\s+", " ", clean_q) or query
         if any(k in low_u for k in ("youtube", "ютуб", "ютьюб")):
-            target = f"https://www.youtube.com/results?search_query={urllib.parse.quote_plus(query)}"
+            target = f"https://www.youtube.com/results?search_query={urllib.parse.quote_plus(clean_q)}"
+        elif any(k in low_u for k in ("яндекс", "yandex")):
+            target = f"https://ya.ru/search/?text={urllib.parse.quote_plus(clean_q)}"
+        elif any(k in low_u for k in ("wiki", "вики")):
+            target = f"https://ru.wikipedia.org/w/index.php?search={urllib.parse.quote_plus(clean_q)}"
+        elif any(k in low_u for k in ("github", "гитхаб")):
+            target = f"https://github.com/search?q={urllib.parse.quote_plus(clean_q)}"
         else:
-            target = f"https://www.google.com/search?q={urllib.parse.quote_plus(query)}"
+            target = f"https://www.google.com/search?q={urllib.parse.quote_plus(clean_q)}"
     elif raw_url:
         low = raw_url.lower().strip(" /")
         if low in _SITE_SHORTCUTS:
@@ -465,7 +500,71 @@ async def open_url(url: str = "", search_query: str = "", workspace: str = "") -
     return f"Открыл {target}" + (f" на рабочем столе {ws_used}." if ws_used else ".")
 
 
-# Linux /dev/uinput constants for native Wayland virtual mouse clicks & scrolling
+async def open_in_editor(path: str = "", editor: str = "", workspace: str = "") -> str:
+    """Open a text editor (optionally targeting a specific file or project folder)."""
+    ed = editor.strip().lower()
+    target = str(Path(os.path.expanduser(path.strip())).resolve()) if path.strip() else ""
+    term = shutil.which("xdg-terminal-exec") or shutil.which("foot") or shutil.which("alacritty") or shutil.which("kitty")
+
+    cmd: list[str]
+    label: str
+    if any(k in ed for k in ("nvim", "neovim", "неовим")):
+        if not shutil.which("nvim") or not term:
+            raise RuntimeError("Neovim или терминал не найдены в системе.")
+        cmd = [term, "nvim", target] if target else [term, "nvim"]
+        label = "Neovim"
+    elif any(k in ed for k in ("vim", "вим")):
+        if not shutil.which("vim") or not term:
+            raise RuntimeError("Vim или терминал не найдены в системе.")
+        cmd = [term, "vim", target] if target else [term, "vim"]
+        label = "Vim"
+    elif any(k in ed for k in ("nano", "нано")):
+        if not shutil.which("nano") or not term:
+            raise RuntimeError("Nano или терминал не найдены в системе.")
+        cmd = [term, "nano", target] if target else [term, "nano"]
+        label = "Nano"
+    elif any(k in ed for k in ("libre", "writer", "word", "ворд", "документ")):
+        if not shutil.which("libreoffice"):
+            raise RuntimeError("LibreOffice не установлен в системе.")
+        cmd = ["libreoffice", "--writer", target] if target else ["libreoffice", "--writer"]
+        label = "LibreOffice Writer"
+    elif any(k in ed for k in ("obsidian", "обсидиан", "заметк")):
+        if not shutil.which("obsidian"):
+            raise RuntimeError("Obsidian не установлен в системе.")
+        cmd = ["obsidian", target] if target else ["obsidian"]
+        label = "Obsidian"
+    else:
+        if shutil.which("code"):
+            cmd = ["code", target] if target else ["code"]
+            label = "VS Code"
+        elif shutil.which("nvim") and term:
+            cmd = [term, "nvim", target] if target else [term, "nvim"]
+            label = "Neovim"
+        elif shutil.which("libreoffice"):
+            cmd = ["libreoffice", "--writer", target] if target else ["libreoffice", "--writer"]
+            label = "LibreOffice Writer"
+        else:
+            raise RuntimeError("Подходящий текстовый редактор не найден в системе.")
+
+    ws_used = await _prepare_workspace(workspace) if workspace else ""
+    await asyncio.create_subprocess_exec(
+        *cmd,
+        stdout=asyncio.subprocess.DEVNULL,
+        stderr=asyncio.subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    what = f"{label} ({Path(target).name})" if target else label
+    return f"Открыл {what}" + (f" на рабочем столе {ws_used}." if ws_used else ".")
+
+
+async def wait_seconds(seconds: float = 1.5) -> str:
+    """Pause briefly between multi-step UI/browser automation actions (0.2..8.0 s)."""
+    dur = max(0.2, min(8.0, float(seconds)))
+    await asyncio.sleep(dur)
+    return f"Подождал {dur:.1f} сек."
+
+
+# Linux /dev/uinput constants for native Wayland virtual mouse clicks, drag & scrolling
 _UI_SET_EVBIT = 0x40045564
 _UI_SET_KEYBIT = 0x40045565
 _UI_SET_RELBIT = 0x40045566
@@ -477,60 +576,145 @@ _EV_REL = 0x02
 _SYN_REPORT = 0x00
 _REL_X = 0x00
 _REL_Y = 0x01
+_REL_HWHEEL = 0x06
 _REL_WHEEL = 0x08
 _BTN_LEFT = 0x110
 _BTN_RIGHT = 0x111
 _BTN_MIDDLE = 0x112
 
 
-def _uinput_emit_mouse(button: int | None = None, clicks: int = 1, wheel: int = 0) -> None:
-    """Emit virtual mouse button click(s) or scroll wheel events via /dev/uinput."""
-    fd = os.open("/dev/uinput", os.O_WRONLY | os.O_NONBLOCK)
-    try:
-        fcntl.ioctl(fd, _UI_SET_EVBIT, _EV_KEY)
-        fcntl.ioctl(fd, _UI_SET_EVBIT, _EV_REL)
-        for btn in (_BTN_LEFT, _BTN_RIGHT, _BTN_MIDDLE):
-            fcntl.ioctl(fd, _UI_SET_KEYBIT, btn)
-        for rel in (_REL_X, _REL_Y, _REL_WHEEL):
-            fcntl.ioctl(fd, _UI_SET_RELBIT, rel)
+class _PersistentVirtualMouse:
+    """Thread-safe persistent /dev/uinput virtual mouse for instant Wayland clicks, drag, and scroll."""
 
-        # struct uinput_user_dev: name[80], id(4xH), ff_effects_max(I), absmax/min/fuzz/flat (4x64xi)
-        name = b"jarvis-virtual-mouse".ljust(80, b"\x00")
-        header = struct.pack("=80sHHHHI", name, 0x03, 0x1234, 0x5678, 1, 0)
-        uidev = header + b"\x00" * (64 * 4 * 4)
-        os.write(fd, uidev)
-        fcntl.ioctl(fd, _UI_DEV_CREATE)
-        time.sleep(0.08)
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._fd: int | None = None
 
-        def _send(ev_type: int, code: int, val: int) -> None:
-            now = time.time()
-            sec = int(now)
-            usec = int((now - sec) * 1_000_000)
-            os.write(fd, struct.pack("=llHHi", sec, usec, ev_type, code, val))
-
-        if button is not None:
-            for i in range(max(1, clicks)):
-                _send(_EV_KEY, button, 1)
-                _send(_EV_SYN, _SYN_REPORT, 0)
-                time.sleep(0.03)
-                _send(_EV_KEY, button, 0)
-                _send(_EV_SYN, _SYN_REPORT, 0)
-                if i + 1 < clicks:
-                    time.sleep(0.06)
-        if wheel != 0:
-            steps = abs(wheel)
-            direction = 1 if wheel > 0 else -1
-            for _ in range(steps):
-                _send(_EV_REL, _REL_WHEEL, direction)
-                _send(_EV_SYN, _SYN_REPORT, 0)
-                time.sleep(0.025)
-        time.sleep(0.04)
-    finally:
+    def _ensure_open_locked(self) -> int:
+        if self._fd is not None:
+            return self._fd
+        fd = os.open("/dev/uinput", os.O_WRONLY | os.O_NONBLOCK)
         try:
-            fcntl.ioctl(fd, _UI_DEV_DESTROY)
+            fcntl.ioctl(fd, _UI_SET_EVBIT, _EV_KEY)
+            fcntl.ioctl(fd, _UI_SET_EVBIT, _EV_REL)
+            for btn in (_BTN_LEFT, _BTN_RIGHT, _BTN_MIDDLE):
+                fcntl.ioctl(fd, _UI_SET_KEYBIT, btn)
+            for rel in (_REL_X, _REL_Y, _REL_WHEEL, _REL_HWHEEL):
+                fcntl.ioctl(fd, _UI_SET_RELBIT, rel)
+            name = b"jarvis-virtual-mouse".ljust(80, b"\x00")
+            header = struct.pack("=80sHHHHI", name, 0x03, 0x1234, 0x5678, 1, 0)
+            uidev = header + b"\x00" * (64 * 4 * 4)
+            os.write(fd, uidev)
+            fcntl.ioctl(fd, _UI_DEV_CREATE)
+            # Let udev/libinput register the virtual input device once
+            time.sleep(0.14)
         except Exception:
-            pass
-        os.close(fd)
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+            raise
+        self._fd = fd
+        return fd
+
+    def _send_locked(self, fd: int, ev_type: int, code: int, val: int) -> None:
+        now = time.time()
+        sec = int(now)
+        usec = int((now - sec) * 1_000_000)
+        os.write(fd, struct.pack("=llHHi", sec, usec, ev_type, code, val))
+
+    def _close_locked(self) -> None:
+        fd = self._fd
+        self._fd = None
+        if fd is not None:
+            try:
+                fcntl.ioctl(fd, _UI_DEV_DESTROY)
+            except Exception:
+                pass
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+
+    def close(self) -> None:
+        with self._lock:
+            self._close_locked()
+
+    def emit(
+        self,
+        button: int | None = None,
+        clicks: int = 1,
+        wheel: int = 0,
+        hwheel: int = 0,
+    ) -> None:
+        with self._lock:
+            for attempt in range(2):
+                try:
+                    fd = self._ensure_open_locked()
+                    if button is not None:
+                        for i in range(max(1, clicks)):
+                            self._send_locked(fd, _EV_KEY, button, 1)
+                            self._send_locked(fd, _EV_SYN, _SYN_REPORT, 0)
+                            time.sleep(0.028)
+                            self._send_locked(fd, _EV_KEY, button, 0)
+                            self._send_locked(fd, _EV_SYN, _SYN_REPORT, 0)
+                            if i + 1 < clicks:
+                                time.sleep(0.055)
+                    if wheel != 0:
+                        steps = abs(wheel)
+                        direction = 1 if wheel > 0 else -1
+                        for _ in range(steps):
+                            self._send_locked(fd, _EV_REL, _REL_WHEEL, direction)
+                            self._send_locked(fd, _EV_SYN, _SYN_REPORT, 0)
+                            time.sleep(0.022)
+                    if hwheel != 0:
+                        steps = abs(hwheel)
+                        direction = 1 if hwheel > 0 else -1
+                        for _ in range(steps):
+                            self._send_locked(fd, _EV_REL, _REL_HWHEEL, direction)
+                            self._send_locked(fd, _EV_SYN, _SYN_REPORT, 0)
+                            time.sleep(0.022)
+                    return
+                except OSError:
+                    self._close_locked()
+                    if attempt == 1:
+                        raise
+
+    def set_button(self, button: int, pressed: bool) -> None:
+        with self._lock:
+            fd = self._ensure_open_locked()
+            self._send_locked(fd, _EV_KEY, button, 1 if pressed else 0)
+            self._send_locked(fd, _EV_SYN, _SYN_REPORT, 0)
+
+
+_VIRTUAL_MOUSE = _PersistentVirtualMouse()
+atexit.register(_VIRTUAL_MOUSE.close)
+
+
+def close_virtual_mouse() -> None:
+    """Release the persistent virtual /dev/uinput mouse cleanly on daemon shutdown."""
+    _VIRTUAL_MOUSE.close()
+
+
+def _uinput_emit_mouse(
+    button: int | None = None,
+    clicks: int = 1,
+    wheel: int = 0,
+    hwheel: int = 0,
+) -> None:
+    """Emit virtual mouse button click(s) or scroll wheel events via persistent /dev/uinput device."""
+    _VIRTUAL_MOUSE.emit(button=button, clicks=clicks, wheel=wheel, hwheel=hwheel)
+
+
+async def get_cursor_position() -> tuple[int, int]:
+    """Return current logical (x, y) Hyprland cursor coordinates."""
+    code, out, err = await _exec(["hyprctl", "cursorpos"], timeout=2.0)
+    if code != 0 or not out:
+        raise RuntimeError(f"Не удалось получить позицию курсора: {err or code}")
+    match = re.search(r"(-?\d+)\s*,\s*(-?\d+)", out)
+    if not match:
+        raise RuntimeError(f"Неверный формат cursorpos: {out}")
+    return int(match.group(1)), int(match.group(2))
 
 
 async def move_cursor(x: int, y: int) -> str:
@@ -538,7 +722,10 @@ async def move_cursor(x: int, y: int) -> str:
     lua = f"hl.dsp.cursor.move({{ x = {int(x)}, y = {int(y)} }})"
     code, out, err = await _exec(["hyprctl", "dispatch", lua])
     if code != 0 or "error:" in out.lower():
-        raise RuntimeError(f"Не удалось переместить курсор: {err or out or code}")
+        # Legacy fallback for older Hyprland
+        c2, o2, e2 = await _exec(["hyprctl", "dispatch", "movecursor", str(int(x)), str(int(y))])
+        if c2 != 0 or "error:" in o2.lower():
+            raise RuntimeError(f"Не удалось переместить курсор: {err or out or e2 or code}")
     return f"Курсор перемещён в ({int(x)}, {int(y)})."
 
 
@@ -546,70 +733,120 @@ async def mouse_action(
     action: str,
     x: int | None = None,
     y: int | None = None,
-    amount: int = 3,
+    amount: int = 4,
+    end_x: int | None = None,
+    end_y: int | None = None,
 ) -> str:
-    """Move mouse cursor and perform click/double-click/right-click/scroll on Wayland/Hyprland."""
+    """Move cursor and perform click/double/triple/right/middle click, scroll, or drag on Wayland/Hyprland."""
     act = action.strip().lower()
+
+    if act == "move_relative":
+        dx = int(x or 0)
+        dy = int(y or 0)
+        cx, cy = await get_cursor_position()
+        nx, ny = max(0, cx + dx), max(0, cy + dy)
+        await move_cursor(nx, ny)
+        return f"Сдвинул курсор на ({dx}, {dy}) в ({nx}, {ny})."
+
+    if act == "drag":
+        if end_x is None or end_y is None:
+            raise RuntimeError("Для перетаскивания (drag) нужны конечные координаты end_x и end_y.")
+        if x is not None and y is not None:
+            sx, sy = int(x), int(y)
+            await move_cursor(sx, sy)
+            await asyncio.sleep(0.05)
+        else:
+            sx, sy = await get_cursor_position()
+        ex, ey = int(end_x), int(end_y)
+        await asyncio.to_thread(_VIRTUAL_MOUSE.set_button, _BTN_LEFT, True)
+        try:
+            await asyncio.sleep(0.05)
+            steps = 12
+            for i in range(1, steps + 1):
+                ix = int(round(sx + (ex - sx) * (i / steps)))
+                iy = int(round(sy + (ey - sy) * (i / steps)))
+                await move_cursor(ix, iy)
+                await asyncio.sleep(0.018)
+            await asyncio.sleep(0.04)
+        finally:
+            await asyncio.to_thread(_VIRTUAL_MOUSE.set_button, _BTN_LEFT, False)
+        return f"Перетащил курсор из ({sx}, {sy}) в ({ex}, {ey})."
+
     if x is not None and y is not None:
         await move_cursor(int(x), int(y))
-        await asyncio.sleep(0.06)
+        await asyncio.sleep(0.05)
 
-    if act == "move":
+    if act in ("move", "hover"):
         if x is None or y is None:
             raise RuntimeError("Для перемещения курсора нужны координаты x и y.")
         return f"Курсор перемещён в ({int(x)}, {int(y)})."
     if act in ("click", "left_click"):
-        await asyncio.to_thread(_uinput_emit_mouse, _BTN_LEFT, 1, 0)
+        await asyncio.to_thread(_uinput_emit_mouse, _BTN_LEFT, 1, 0, 0)
         return "Левый клик выполнен."
     if act == "double_click":
-        await asyncio.to_thread(_uinput_emit_mouse, _BTN_LEFT, 2, 0)
+        await asyncio.to_thread(_uinput_emit_mouse, _BTN_LEFT, 2, 0, 0)
         return "Двойной клик выполнен."
+    if act == "triple_click":
+        await asyncio.to_thread(_uinput_emit_mouse, _BTN_LEFT, 3, 0, 0)
+        return "Тройной клик выполнен."
     if act == "right_click":
-        await asyncio.to_thread(_uinput_emit_mouse, _BTN_RIGHT, 1, 0)
+        await asyncio.to_thread(_uinput_emit_mouse, _BTN_RIGHT, 1, 0, 0)
         return "Правый клик выполнен."
     if act == "middle_click":
-        await asyncio.to_thread(_uinput_emit_mouse, _BTN_MIDDLE, 1, 0)
+        await asyncio.to_thread(_uinput_emit_mouse, _BTN_MIDDLE, 1, 0, 0)
         return "Средний клик выполнен."
     if act == "scroll_up":
-        await asyncio.to_thread(_uinput_emit_mouse, None, 0, max(1, min(15, int(amount))))
+        await asyncio.to_thread(_uinput_emit_mouse, None, 0, max(1, min(20, int(amount))), 0)
         return "Прокрутил вверх."
     if act == "scroll_down":
-        await asyncio.to_thread(_uinput_emit_mouse, None, 0, -max(1, min(15, int(amount))))
+        await asyncio.to_thread(_uinput_emit_mouse, None, 0, -max(1, min(20, int(amount))), 0)
         return "Прокрутил вниз."
+    if act == "scroll_left":
+        await asyncio.to_thread(_uinput_emit_mouse, None, 0, 0, -max(1, min(20, int(amount))))
+        return "Прокрутил влево."
+    if act == "scroll_right":
+        await asyncio.to_thread(_uinput_emit_mouse, None, 0, 0, max(1, min(20, int(amount))))
+        return "Прокрутил вправо."
     raise RuntimeError(f"Неизвестное действие мыши: {action}")
 
 
-async def get_active_monitor_logical_size() -> tuple[int, int, int, int]:
-    """Return (origin_x, origin_y, logical_width, logical_height) for the focused Hyprland monitor."""
+async def get_active_monitor_info() -> tuple[str, int, int, int, int]:
+    """Return (name, origin_x, origin_y, logical_width, logical_height) for the focused Hyprland monitor."""
     code, out, _ = await _exec(["hyprctl", "monitors", "-j"])
     if code == 0 and out:
         try:
             mons = json.loads(out)
             focused = next((m for m in mons if m.get("focused")), mons[0] if mons else None)
             if focused:
+                name = str(focused.get("name", "")).strip()
                 scale = float(focused.get("scale", 1.0)) or 1.0
                 w = max(1, round(float(focused.get("width", 1920)) / scale))
                 h = max(1, round(float(focused.get("height", 1080)) / scale))
                 ox = int(focused.get("x", 0))
                 oy = int(focused.get("y", 0))
-                return ox, oy, w, h
+                return name, ox, oy, w, h
         except Exception:
             pass
-    return 0, 0, 1200, 750
+    return "", 0, 0, 1200, 750
+
+
+async def get_active_monitor_logical_size() -> tuple[int, int, int, int]:
+    """Return (origin_x, origin_y, logical_width, logical_height) for the focused Hyprland monitor."""
+    _, ox, oy, w, h = await get_active_monitor_info()
+    return ox, oy, w, h
 
 
 async def capture_screen_jpeg() -> tuple[bytes, int, int, int, int]:
-    """Capture current screen as JPEG bytes via grim + return logical monitor geometry."""
+    """Capture focused monitor as JPEG bytes via grim + return logical monitor geometry."""
     if not shutil.which("grim"):
         raise RuntimeError("Утилита grim не установлена для захвата экрана.")
-    ox, oy, lw, lh = await get_active_monitor_logical_size()
+    mon_name, ox, oy, lw, lh = await get_active_monitor_info()
+    cmd = ["grim"]
+    if mon_name:
+        cmd.extend(["-o", mon_name])
+    cmd.extend(["-t", "jpeg", "-q", "72", "-"])
     proc = await asyncio.create_subprocess_exec(
-        "grim",
-        "-t",
-        "jpeg",
-        "-q",
-        "72",
-        "-",
+        *cmd,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
     )
@@ -619,43 +856,212 @@ async def capture_screen_jpeg() -> tuple[bytes, int, int, int, int]:
     return out, ox, oy, lw, lh
 
 
-async def _active_window_class() -> str:
+async def _active_window_info() -> dict[str, Any]:
     code, out, _ = await _exec(["hyprctl", "activewindow", "-j"], timeout=2.0)
     if code != 0 or not out:
-        return ""
+        return {}
     try:
-        return str(json.loads(out).get("class", "")).lower()
+        data = json.loads(out)
+        return data if isinstance(data, dict) else {}
     except Exception:
-        return ""
+        return {}
 
 
-async def type_text(text: str, press_enter: bool = False) -> str:
-    """Type Unicode/Russian/Latin text into the currently focused Wayland window."""
+async def _active_window_class() -> str:
+    info = await _active_window_info()
+    return str(info.get("class", "")).lower()
+
+
+async def get_desktop_context() -> str:
+    """Return active monitor size, cursor coordinates, active window details, and open windows."""
+    mon_name, ox, oy, lw, lh = await get_active_monitor_info()
+    try:
+        cx, cy = await get_cursor_position()
+        cursor_str = f"({cx}, {cy})"
+    except Exception:
+        cursor_str = "неизвестно"
+    active = await _active_window_info()
+    cls = str(active.get("class", "-"))
+    title = str(active.get("title", "-"))[:90]
+    ws = active.get("workspace", {}).get("id", "-")
+    at = active.get("at") or [0, 0]
+    size = active.get("size") or [0, 0]
+    try:
+        windows = await list_open_windows()
+    except Exception:
+        windows = ""
+    lines = [
+        f"Монитор: {mon_name or 'default'} ({lw}x{lh}, смещение {ox},{oy})",
+        f"Курсор: {cursor_str}",
+        f"Активное окно: [{cls}] «{title}» (WS {ws}, позиция {at[0]},{at[1]}, размер {size[0]}x{size[1]})",
+    ]
+    if windows:
+        lines.append("Открытые окна:\n" + windows)
+    return "\n".join(lines)
+
+
+_WINDOW_QUERY_SYNONYMS: dict[str, tuple[str, ...]] = {
+    "браузер": ("chromium", "chrome", "firefox", "brave", "vivaldi", "zen"),
+    "хром": ("chromium", "chrome"),
+    "хромиум": ("chromium",),
+    "фаерфокс": ("firefox",),
+    "телеграм": ("telegram", "org.telegram"),
+    "телега": ("telegram", "org.telegram"),
+    "телеграмм": ("telegram", "org.telegram"),
+    "терминал": ("foot", "alacritty", "kitty", "ghostty", "wezterm"),
+    "консоль": ("foot", "alacritty", "kitty", "ghostty"),
+    "код": ("code", "vscodium", "cursor"),
+    "вс код": ("code",),
+    "редактор": ("code", "nvim", "neovim", "obsidian", "libreoffice"),
+    "файлы": ("nautilus", "thunar", "dolphin"),
+    "проводник": ("nautilus", "thunar", "dolphin"),
+    "обсидиан": ("obsidian",),
+    "дискорд": ("discord", "vesktop"),
+    "спотифай": ("spotify",),
+    "стим": ("steam",),
+    "джарвис": ("jarvis",),
+    "ютуб": ("youtube",),
+}
+
+
+async def focus_window_by_query(query: str) -> str:
+    """Focus an already-open Hyprland window matching app name, class, or title."""
+    q = query.strip().lower()
+    if not q:
+        raise RuntimeError("Не указано имя окна для переключения.")
+    code, out, err = await _exec(["hyprctl", "clients", "-j"], timeout=2.5)
+    if code != 0 or not out:
+        raise RuntimeError(f"Не удалось получить список окон: {err or code}")
+    clients = json.loads(out)
+    needles: list[str] = [q]
+    for alias, syns in _WINDOW_QUERY_SYNONYMS.items():
+        if q == alias or alias in q:
+            needles.extend(syns)
+
+    best: dict[str, Any] | None = None
+    best_score = 0
+    for c in clients:
+        cls = str(c.get("class", "")).lower()
+        title = str(c.get("title", "")).lower()
+        initial = str(c.get("initialTitle", "")).lower()
+        score = 0
+        for n in needles:
+            if not n:
+                continue
+            if cls == n:
+                score = max(score, 100)
+            elif n in cls:
+                score = max(score, 80)
+            elif n in title or n in initial:
+                score = max(score, 60)
+        if score > best_score:
+            best_score = score
+            best = c
+
+    if not best:
+        raise RuntimeError(f"Открытое окно «{query}» не найдено.")
+    addr = str(best.get("address", "")).strip()
+    ws_id = best.get("workspace", {}).get("id", "?")
+    label = str(best.get("title") or best.get("class") or query)[:60]
+    if addr:
+        await hyprland_dispatch("focuswindow", f"address:{addr}")
+    else:
+        await hyprland_dispatch("focuswindow", f"class:{best.get('class', '')}")
+    return f"Переключился на окно «{label}» (стол {ws_id})."
+
+
+async def _set_clipboard_raw(text: str) -> bool:
+    """Copy UTF-8 text to Wayland clipboard without hanging on forked wl-copy server."""
+    if not shutil.which("wl-copy"):
+        return False
+    proc = await asyncio.create_subprocess_exec(
+        "wl-copy",
+        stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.DEVNULL,
+        stderr=asyncio.subprocess.DEVNULL,
+    )
+    try:
+        await asyncio.wait_for(proc.communicate(text.encode("utf-8")), timeout=2.5)
+        return proc.returncode == 0
+    except asyncio.TimeoutError:
+        proc.kill()
+        return False
+
+
+async def get_clipboard(max_chars: int = 4000) -> str:
+    """Read plain text currently stored in the Wayland clipboard."""
+    if not shutil.which("wl-paste"):
+        raise RuntimeError("Утилита wl-paste не установлена.")
+    code, out, _ = await _exec(["wl-paste", "-n"], timeout=2.0)
+    if code != 0 or not out:
+        return "Буфер обмена пуст или не содержит текст."
+    if len(out) > max_chars:
+        return out[:max_chars] + f"\n... [обрезано, всего {len(out)} символов]"
+    return out
+
+
+async def _snapshot_clipboard_text() -> str | None:
+    if not shutil.which("wl-paste"):
+        return None
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            "wl-paste",
+            "-n",
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL,
+        )
+        out, _ = await asyncio.wait_for(proc.communicate(), timeout=0.6)
+        if proc.returncode == 0 and len(out) <= 65536:
+            return out.decode("utf-8")
+    except Exception:
+        pass
+    return None
+
+
+async def _restore_clipboard_later(previous: str) -> None:
+    try:
+        await asyncio.sleep(0.35)
+        await _set_clipboard_raw(previous)
+    except Exception:
+        pass
+
+
+async def type_text(text: str, press_enter: bool = False, clear_first: bool = False) -> str:
+    """Type Unicode/Russian/Latin text into the currently focused Wayland window without clobbering clipboard."""
     if not text:
         raise RuntimeError("Пустой текст для ввода.")
 
+    win_cls = await _active_window_class()
+    is_terminal = win_cls in _TERMINAL_CLASSES
+
+    if clear_first and shutil.which("wtype"):
+        if is_terminal:
+            await _exec(["wtype", "-M", "ctrl", "-k", "u", "-m", "ctrl"], timeout=2.0)
+        else:
+            await _exec(["wtype", "-M", "ctrl", "-k", "a", "-m", "ctrl"], timeout=2.0)
+            await asyncio.sleep(0.04)
+            await _exec(["wtype", "-k", "BackSpace"], timeout=2.0)
+        await asyncio.sleep(0.04)
+
     # Clipboard + Ctrl+V (or Ctrl+Shift+V in terminals) works reliably for Cyrillic & Latin on Wayland
     if shutil.which("wl-copy") and shutil.which("wtype"):
-        proc = await asyncio.create_subprocess_exec(
-            "wl-copy",
-            stdin=asyncio.subprocess.PIPE,
-            stdout=asyncio.subprocess.DEVNULL,
-            stderr=asyncio.subprocess.PIPE,
-        )
-        await asyncio.wait_for(proc.communicate(text.encode("utf-8")), timeout=3.0)
-        await asyncio.sleep(0.06)
-        win_cls = await _active_window_class()
-        if win_cls in _TERMINAL_CLASSES:
-            paste_cmd = ["wtype", "-M", "ctrl", "-M", "shift", "-k", "v", "-m", "shift", "-m", "ctrl"]
-        else:
-            paste_cmd = ["wtype", "-M", "ctrl", "-k", "v", "-m", "ctrl"]
-        code, _, err = await _exec(paste_cmd, timeout=3.0)
-        if code != 0:
-            raise RuntimeError(f"Ошибка вставки текста: {err or code}")
-        if press_enter:
-            await asyncio.sleep(0.08)
-            await _exec(["wtype", "-k", "Return"], timeout=2.0)
-        return f"Ввёл текст: {text[:80]}"
+        prev_clip = await _snapshot_clipboard_text()
+        copied = await _set_clipboard_raw(text)
+        if copied:
+            await asyncio.sleep(0.06)
+            if is_terminal:
+                paste_cmd = ["wtype", "-M", "ctrl", "-M", "shift", "-k", "v", "-m", "shift", "-m", "ctrl"]
+            else:
+                paste_cmd = ["wtype", "-M", "ctrl", "-k", "v", "-m", "ctrl"]
+            code, _, err = await _exec(paste_cmd, timeout=3.0)
+            if code != 0:
+                raise RuntimeError(f"Ошибка вставки текста: {err or code}")
+            if press_enter:
+                await asyncio.sleep(0.08)
+                await _exec(["wtype", "-k", "Return"], timeout=2.0)
+            if prev_clip is not None and prev_clip != text:
+                asyncio.create_task(_restore_clipboard_later(prev_clip))
+            return f"Ввёл текст: {text[:80]}"
 
     if shutil.which("wtype"):
         cmd = ["wtype", "--", text]
@@ -670,27 +1076,49 @@ async def type_text(text: str, press_enter: bool = False) -> str:
     raise RuntimeError("Утилита wtype не установлена для ввода текста.")
 
 
-async def press_keys(keys: str) -> str:
-    """Send a keyboard key or shortcut (e.g. 'enter', 'ctrl+c', 'ctrl+t', 'escape')."""
+async def press_keys(keys: str, repeat: int = 1) -> str:
+    """Send a keyboard key, shortcut, or comma-separated sequence (e.g. 'ctrl+l, backspace')."""
     if not shutil.which("wtype"):
         raise RuntimeError("Утилита wtype не установлена.")
-    raw = keys.strip().lower()
-    if not raw:
+    raw_seq = keys.strip().lower()
+    if not raw_seq:
         raise RuntimeError("Не указаны клавиши.")
 
     key_aliases = {
         "enter": "Return",
         "return": "Return",
+        "энтер": "Return",
+        "ввод": "Return",
         "esc": "Escape",
         "escape": "Escape",
+        "эскейп": "Escape",
         "tab": "Tab",
+        "таб": "Tab",
         "space": "space",
+        "пробел": "space",
         "backspace": "BackSpace",
+        "бэкспейс": "BackSpace",
         "delete": "Delete",
+        "del": "Delete",
+        "insert": "Insert",
+        "home": "Home",
+        "end": "End",
+        "pageup": "Prior",
+        "page_up": "Prior",
+        "pgup": "Prior",
+        "pagedown": "Next",
+        "page_down": "Next",
+        "pgdn": "Next",
+        "print": "Print",
         "up": "Up",
+        "вверх": "Up",
         "down": "Down",
+        "вниз": "Down",
         "left": "Left",
+        "влево": "Left",
         "right": "Right",
+        "вправо": "Right",
+        **{f"f{n}": f"F{n}" for n in range(1, 13)},
     }
     mod_aliases = {
         "ctrl": "ctrl",
@@ -700,31 +1128,177 @@ async def press_keys(keys: str) -> str:
         "super": "logo",
         "win": "logo",
         "meta": "logo",
+        "logo": "logo",
     }
 
-    parts = [p.strip() for p in re.split(r"[+\s]+", raw) if p.strip()]
-    mods: list[str] = []
-    main_key = ""
-    for p in parts:
-        if p in mod_aliases:
-            mods.append(mod_aliases[p])
+    combos = [c.strip() for c in raw_seq.split(",") if c.strip()]
+    times = max(1, min(20, int(repeat or 1)))
+
+    for _ in range(times):
+        for combo in combos:
+            parts = [p.strip() for p in re.split(r"[+\s]+", combo) if p.strip()]
+            mods: list[str] = []
+            main_key = ""
+            for p in parts:
+                if p in mod_aliases:
+                    mods.append(mod_aliases[p])
+                else:
+                    main_key = key_aliases.get(p, p)
+
+            if not main_key:
+                raise RuntimeError(f"Нераспознанная клавиша: {combo}")
+
+            cmd = ["wtype"]
+            for m in mods:
+                cmd.extend(["-M", m])
+            cmd.extend(["-k", main_key])
+            for m in reversed(mods):
+                cmd.extend(["-m", m])
+
+            code, _, err = await _exec(cmd, timeout=3.0)
+            if code != 0:
+                raise RuntimeError(f"Ошибка нажатия {combo}: {err or code}")
+            if len(combos) > 1 or times > 1:
+                await asyncio.sleep(0.05)
+
+    return f"Нажал {keys}" + (f" ({times} раз)." if times > 1 else ".")
+
+
+async def control_network(action: str, target: str = "") -> str:
+    """Inspect or control Wi-Fi / network connections via NetworkManager (nmcli)."""
+    if not shutil.which("nmcli"):
+        raise RuntimeError("Утилита nmcli не установлена.")
+    act = action.strip().lower()
+    if act == "status":
+        _, radio, _ = await _exec(["nmcli", "radio", "wifi"], timeout=3.0)
+        _, active, _ = await _exec(["nmcli", "-t", "-f", "NAME,TYPE,DEVICE", "connection", "show", "--active"], timeout=3.0)
+        conns = ", ".join(line.split(":")[0] for line in active.splitlines() if line.strip()) or "нет активных подключений"
+        return f"Wi-Fi: {radio or 'неизвестно'}. Активные сети: {conns}."
+    if act == "list":
+        code, out, err = await _exec(["nmcli", "-t", "-f", "IN-USE,SSID,SIGNAL,SECURITY", "dev", "wifi", "list"], timeout=6.0)
+        if code != 0:
+            raise RuntimeError(f"Ошибка сканирования Wi-Fi: {err or code}")
+        rows = [line for line in out.splitlines() if line.strip() and not line.startswith("::")]
+        return "Доступные сети Wi-Fi:\n" + "\n".join(rows[:10]) if rows else "Сети Wi-Fi не найдены."
+    if act == "wifi_on":
+        code, _, err = await _exec(["nmcli", "radio", "wifi", "on"], timeout=4.0)
+        if code != 0:
+            raise RuntimeError(f"Не удалось включить Wi-Fi: {err or code}")
+        return "Wi-Fi включён."
+    if act == "wifi_off":
+        code, _, err = await _exec(["nmcli", "radio", "wifi", "off"], timeout=4.0)
+        if code != 0:
+            raise RuntimeError(f"Не удалось выключить Wi-Fi: {err or code}")
+        return "Wi-Fi выключен."
+    if act == "connect":
+        ssid = target.strip()
+        if not ssid:
+            raise RuntimeError("Укажите название сети Wi-Fi для подключения.")
+        code, out, err = await _exec(["nmcli", "dev", "wifi", "connect", ssid], timeout=12.0)
+        if code != 0:
+            raise RuntimeError(f"Не удалось подключиться к {ssid}: {err or out or code}")
+        return f"Подключил к сети Wi-Fi «{ssid}»."
+    if act == "disconnect":
+        _, devs, _ = await _exec(["nmcli", "-t", "-f", "DEVICE,TYPE,STATE", "dev"], timeout=3.0)
+        wifi_dev = next(
+            (line.split(":")[0] for line in devs.splitlines() if ":wifi:connected" in line),
+            "",
+        )
+        if not wifi_dev:
+            return "Активное Wi-Fi подключение не найдено."
+        code, _, err = await _exec(["nmcli", "dev", "disconnect", wifi_dev], timeout=5.0)
+        if code != 0:
+            raise RuntimeError(f"Не удалось отключить Wi-Fi: {err or code}")
+        return f"Отключил Wi-Fi на интерфейсе {wifi_dev}."
+    raise RuntimeError(f"Неизвестное действие сети: {action}")
+
+
+async def control_bluetooth(action: str, target: str = "") -> str:
+    """Inspect or control Bluetooth adapter and paired devices via bluetoothctl."""
+    if not shutil.which("bluetoothctl"):
+        raise RuntimeError("Утилита bluetoothctl не установлена.")
+    act = action.strip().lower()
+    if act == "status":
+        _, show, _ = await _exec(["bluetoothctl", "show"], timeout=3.0)
+        powered = "включён" if "Powered: yes" in show else "выключен"
+        _, conn, _ = await _exec(["bluetoothctl", "devices", "Connected"], timeout=3.0)
+        names = [line.split(maxsplit=2)[2] for line in conn.splitlines() if len(line.split(maxsplit=2)) == 3]
+        dev_str = ", ".join(names) if names else "нет подключённых устройств"
+        return f"Bluetooth {powered}. Подключено: {dev_str}."
+    if act == "devices":
+        _, out, _ = await _exec(["bluetoothctl", "devices", "Paired"], timeout=3.0)
+        return out or "Сопряжённых Bluetooth-устройств нет."
+    if act == "on":
+        code, _, err = await _exec(["bluetoothctl", "power", "on"], timeout=4.0)
+        if code != 0:
+            raise RuntimeError(f"Не удалось включить Bluetooth: {err or code}")
+        return "Bluetooth включён."
+    if act == "off":
+        code, _, err = await _exec(["bluetoothctl", "power", "off"], timeout=4.0)
+        if code != 0:
+            raise RuntimeError(f"Не удалось выключить Bluetooth: {err or code}")
+        return "Bluetooth выключен."
+    if act in ("connect", "disconnect"):
+        q = target.strip().lower()
+        if not q:
+            raise RuntimeError("Укажите имя или MAC-адрес Bluetooth-устройства.")
+        mac = target.strip()
+        if not re.fullmatch(r"([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}", mac):
+            _, out, _ = await _exec(["bluetoothctl", "devices"], timeout=3.0)
+            matched_mac = ""
+            matched_name = ""
+            for line in out.splitlines():
+                parts = line.split(maxsplit=2)
+                if len(parts) == 3 and q in parts[2].lower():
+                    matched_mac, matched_name = parts[1], parts[2]
+                    break
+            if not matched_mac:
+                raise RuntimeError(f"Устройство Bluetooth «{target}» не найдено среди известных.")
+            mac = matched_mac
+            label = matched_name
         else:
-            main_key = key_aliases.get(p, p)
+            label = mac
+        code, out, err = await _exec(["bluetoothctl", act, mac], timeout=10.0)
+        if code != 0:
+            raise RuntimeError(f"Ошибка Bluetooth {act}: {err or out or code}")
+        verb = "Подключил" if act == "connect" else "Отключил"
+        return f"{verb} Bluetooth-устройство «{label}»."
+    raise RuntimeError(f"Неизвестное действие Bluetooth: {action}")
 
-    if not main_key:
-        raise RuntimeError(f"Нераспознанная клавиша: {keys}")
 
-    cmd = ["wtype"]
-    for m in mods:
-        cmd.extend(["-M", m])
-    cmd.extend(["-k", main_key])
-    for m in reversed(mods):
-        cmd.extend(["-m", m])
+async def toggle_nightlight() -> str:
+    """Toggle Omarchy night light (blue light filter)."""
+    if shutil.which("omarchy"):
+        code, out, err = await _exec(["omarchy", "toggle", "nightlight"], timeout=4.0)
+        if code == 0:
+            return out or "Переключил ночной свет экрана."
+        raise RuntimeError(f"Ошибка переключения ночного света: {err or out or code}")
+    if shutil.which("omarchy-toggle-nightlight"):
+        code, out, err = await _exec(["omarchy-toggle-nightlight"], timeout=4.0)
+        if code == 0:
+            return out or "Переключил ночной свет экрана."
+        raise RuntimeError(f"Ошибка переключения ночного света: {err or out or code}")
+    raise RuntimeError("Команда omarchy toggle nightlight не найдена.")
 
-    code, _, err = await _exec(cmd, timeout=3.0)
+
+async def take_screenshot(filename: str = "") -> str:
+    """Capture a screenshot of the focused monitor into ~/Pictures/Screenshots."""
+    if not shutil.which("grim"):
+        raise RuntimeError("Утилита grim не установлена.")
+    out_dir = Path.home() / "Pictures" / "Screenshots"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    safe_name = re.sub(r"[^a-zA-Z0-9а-яА-ЯёЁ._-]", "_", filename.strip()) if filename.strip() else ""
+    if not safe_name:
+        safe_name = f"jarvis-{dt.datetime.now().strftime('%Y%m%d-%H%M%S')}.png"
+    elif not safe_name.lower().endswith(".png"):
+        safe_name += ".png"
+    dest = out_dir / safe_name
+    mon_name, _, _, _, _ = await get_active_monitor_info()
+    cmd = ["grim", "-o", mon_name, str(dest)] if mon_name else ["grim", str(dest)]
+    code, _, err = await _exec(cmd, timeout=5.0)
     if code != 0:
-        raise RuntimeError(f"Ошибка нажатия {keys}: {err or code}")
-    return f"Нажал {keys}."
+        raise RuntimeError(f"Ошибка скриншота: {err or code}")
+    return f"Снимок экрана сохранён в {dest}."
 
 
 async def send_desktop_notification(
@@ -778,11 +1352,5 @@ async def system_power_action(action: str) -> str:
 async def copy_to_clipboard(text: str) -> str:
     if not shutil.which("wl-copy"):
         return "Утилита wl-copy не найдена."
-    proc = await asyncio.create_subprocess_exec(
-        "wl-copy",
-        stdin=asyncio.subprocess.PIPE,
-        stdout=asyncio.subprocess.DEVNULL,
-        stderr=asyncio.subprocess.DEVNULL,
-    )
-    await proc.communicate(text.encode("utf-8"))
-    return "Скопировано в буфер обмена."
+    ok = await _set_clipboard_raw(text)
+    return "Скопировано в буфер обмена." if ok else "Не удалось записать в буфер обмена."

@@ -231,6 +231,11 @@ void JarvisBridge::toggleMute() { sendJson({{"cmd", "toggle_mute"}}); }
 void JarvisBridge::toggleWakeWord() { sendJson({{"cmd", "toggle_wake_word"}}); }
 void JarvisBridge::stopSpeaking() { sendJson({{"cmd", "stop_speaking"}}); }
 
+void JarvisBridge::abortTask(bool cancelBackground) {
+    sendJson({{"cmd", "abort_task"}, {"cancel_background", cancelBackground}});
+    showToast("Задача прервана.");
+}
+
 void JarvisBridge::clearContext() {
     sendJson({{"cmd", "clear_context"}});
     showToast("Контекст диалога очищен.");

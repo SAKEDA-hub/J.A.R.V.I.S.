@@ -19,6 +19,7 @@ from jarvis.tts_stt.audio_io import (
     SAMPLE_RATE,
     StreamingSileroVAD,
     normalize_speech_audio,
+    open_resampling_input_stream,
     pcm16_to_wav_bytes,
 )
 from jarvis.tts_stt.stt import STTEngine
@@ -209,14 +210,14 @@ class WakeWordListener:
         q: asyncio.Queue[np.ndarray] = asyncio.Queue(maxsize=128)
         dev = voice_cfg.get("input_device", "default")
         dev_arg = None if dev in ("", "default") else dev
-        base_thresh = float(voice_cfg.get("vad_energy_threshold", 0.014))
-        silence_sec = float(voice_cfg.get("vad_silence_seconds", 0.55))
+        base_thresh = float(voice_cfg.get("vad_energy_threshold", 0.008))
+        silence_sec = float(voice_cfg.get("vad_silence_seconds", 0.65))
         block_size = DEFAULT_CHUNK_SAMPLES  # 64 ms = 2 x 512 Silero frames
         chunk_sec = block_size / SAMPLE_RATE
 
-        min_speech_chunks = 3  # >= 192 ms of actual speech (ignores keystrokes/clicks)
+        min_speech_chunks = 2  # >= 128 ms of speech for fast wake pickup (Silero rejects key clicks)
         silence_limit = max(6, int(math.ceil(max(0.45, silence_sec) / chunk_sec)))
-        max_burst_chunks = max(60, int(6.0 / chunk_sec))  # ~6.0 s max wake+command burst
+        max_burst_chunks = max(120, int(12.0 / chunk_sec))  # ~12.0 s max wake+command/dictation burst
 
         def _enqueue(chunk: np.ndarray) -> None:
             if q.full():
@@ -229,15 +230,15 @@ class WakeWordListener:
             except asyncio.QueueFull:
                 pass
 
-        def _cb(indata: np.ndarray, frames: int, t: Any, status: Any) -> None:
+        def _on_chunk(chunk: np.ndarray) -> None:
             try:
-                loop.call_soon_threadsafe(_enqueue, indata[:, 0].copy())
+                loop.call_soon_threadsafe(_enqueue, chunk)
             except Exception:
                 pass
 
         hpf = HighPassFilter()
         silero = StreamingSileroVAD()
-        pre_roll: collections.deque[np.ndarray] = collections.deque(maxlen=6)  # ~384 ms
+        pre_roll: collections.deque[np.ndarray] = collections.deque(maxlen=8)  # ~512 ms
         noise_window: collections.deque[float] = collections.deque(maxlen=24)
 
         candidate_buf: list[np.ndarray] = []
@@ -248,13 +249,10 @@ class WakeWordListener:
 
         wake_result: tuple[str, bytes | None] | None = None
 
-        with sd.InputStream(
-            samplerate=SAMPLE_RATE,
-            channels=1,
-            dtype="float32",
-            blocksize=block_size,
+        with open_resampling_input_stream(
             device=dev_arg,
-            callback=_cb,
+            block_16k=block_size,
+            on_chunk_16k=_on_chunk,
         ):
             while self._can_listen_now():
                 # Re-read live threshold/device changes; reopen stream if input device changed
@@ -283,15 +281,15 @@ class WakeWordListener:
                 prob = silero.speech_prob(chunk) if silero.available else 0.0
 
                 floor = float(np.median(noise_window)) if len(noise_window) >= 4 else 0.0
-                start_energy = min(0.055, max(base_thresh, floor * 2.2))
-                cont_energy = min(0.040, max(base_thresh * 0.65, floor * 1.45))
+                start_energy = min(0.045, max(base_thresh, floor * 2.0))
+                cont_energy = min(0.032, max(base_thresh * 0.60, floor * 1.40))
 
                 if silero.available:
-                    min_voice_rms = max(0.0028, min(base_thresh * 0.45, floor * 1.35))
+                    min_voice_rms = max(0.0018, min(base_thresh * 0.40, floor * 1.30))
                     is_speech = (
-                        (prob >= 0.50 and rms >= min_voice_rms)
+                        (prob >= 0.42 and rms >= min_voice_rms)
                         if not triggered
-                        else (prob >= 0.30 and rms >= min_voice_rms * 0.7)
+                        else (prob >= 0.24 and rms >= min_voice_rms * 0.65)
                     )
                 else:
                     is_speech = rms >= (cont_energy if triggered else start_energy)
@@ -369,16 +367,15 @@ class WakeWordListener:
 
         remainder, wav_bytes = wake_result
         if remainder and wav_bytes is not None:
-            # Skip slow cloud re-transcription if local Whisper is already accurate
-            # or if the local transcript already matches a clear Tier 0 command!
+            # Skip cloud re-transcription ONLY when local transcript already matches a clear Tier 0 rule
+            # or user explicitly pinned local-only faster_whisper. For names, messages & questions,
+            # fast Gemini STT gives far cleaner Russian/English accuracy!
             stt_cfg = self._cfg.config.get("stt", {})
             provider = str(stt_cfg.get("provider", "auto")).lower()
-            whisper_model = str(stt_cfg.get("whisper_model", "tiny")).lower()
-            local_is_tiny = whisper_model in ("tiny", "tiny.en")
             fast_local = bool(
                 self._should_skip_cloud_retranscribe and self._should_skip_cloud_retranscribe(remainder)
             )
-            if provider != "faster_whisper" and local_is_tiny and not fast_local:
+            if provider != "faster_whisper" and not fast_local:
                 try:
                     accurate = await self._stt.transcribe(wav_bytes)
                     if accurate:

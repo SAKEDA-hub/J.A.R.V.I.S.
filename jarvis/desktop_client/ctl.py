@@ -44,9 +44,12 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("cancel", help="Cancel pending Redlist action")
     sub.add_parser("mute", help="Toggle microphone mute")
     sub.add_parser("quiet", help="Stop TTS playback immediately")
+    abort_p = sub.add_parser("abort", help="Abort active task, voice capture, and playback immediately")
+    abort_p.add_argument("--all", action="store_true", help="Also cancel background Tier 2 tasks")
     sub.add_parser("wake", help="Toggle hands-free wake word")
     sub.add_parser("status", help="Show daemon status")
-    sub.add_parser("stop", help="Stop Jarvis Core daemon")
+    sub.add_parser("stop", help="Stop Jarvis Core daemon immediately")
+    sub.add_parser("shutdown", help="Immediate shutdown of Jarvis Core daemon (even mid-task)")
 
     args = parser.parse_args(argv)
     cfg = ConfigManager()
@@ -67,11 +70,13 @@ def main(argv: list[str] | None = None) -> int:
         payload = {"cmd": "toggle_mute"}
     elif args.action == "quiet":
         payload = {"cmd": "stop_speaking"}
+    elif args.action == "abort":
+        payload = {"cmd": "abort_task", "cancel_background": bool(getattr(args, "all", False))}
     elif args.action == "wake":
         payload = {"cmd": "toggle_wake_word"}
     elif args.action == "status":
         payload = {"cmd": "ping"}
-    elif args.action == "stop":
+    elif args.action in ("stop", "shutdown"):
         payload = {"cmd": "shutdown_daemon"}
     else:
         return 1

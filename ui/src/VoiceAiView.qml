@@ -31,6 +31,8 @@ ScrollView {
             },
             tts: {
                 provider: ttsProv.currentText,
+                gemini_voice: geminiVoice.currentText,
+                voice_enhance: voiceEnhanceToggle.checked,
                 edge_voice_ru: edgeRu.text.trim(),
                 edge_voice_en: edgeEn.text.trim(),
                 rate: ttsRate.text.trim(),
@@ -40,6 +42,9 @@ ScrollView {
             voice: {
                 input_device: micSelect.currentText,
                 vad_silence_seconds: Number(vadSilence.value.toFixed(1))
+            },
+            messengers: {
+                announce_incoming: announceMsgToggle.checked
             }
         })
     }
@@ -207,8 +212,20 @@ ScrollView {
                     ComboBox {
                         id: ttsProv
                         Layout.fillWidth: true
-                        model: ["edge_tts", "elevenlabs", "piper", "local_clone"]
+                        model: ["edge_tts", "piper", "gemini_tts", "elevenlabs", "local_clone"]
                         currentIndex: Math.max(0, model.indexOf(root.cfgGet("tts", "provider", "edge_tts")))
+                    }
+                    ComboBox {
+                        id: geminiVoice
+                        Layout.fillWidth: true
+                        model: ["Charon", "Orus", "Fenrir", "Alnilam", "Rasalgethi", "Puck"]
+                        currentIndex: Math.max(0, model.indexOf(root.cfgGet("tts", "gemini_voice", "Charon")))
+                    }
+                    CheckBox {
+                        id: voiceEnhanceToggle
+                        text: "Студийный эквалайзер"
+                        checked: root.cfgGet("tts", "voice_enhance", false)
+                        Material.accent: theme.accent
                     }
                     TextField {
                         id: edgeRu
@@ -224,23 +241,23 @@ ScrollView {
                         text: root.cfgGet("tts", "edge_voice_en", "en-GB-RyanNeural")
                         color: theme.textPrimary
                     }
-
                     TextField {
                         id: ttsRate
                         Layout.fillWidth: true
-                        placeholderText: "Скорость (+6%)"
-                        text: root.cfgGet("tts", "rate", "+6%")
+                        placeholderText: "Скорость (+0%)"
+                        text: root.cfgGet("tts", "rate", "+0%")
                         color: theme.textPrimary
                     }
                     TextField {
                         id: ttsPitch
                         Layout.fillWidth: true
-                        placeholderText: "Тон (-4Hz)"
-                        text: root.cfgGet("tts", "pitch", "-4Hz")
+                        placeholderText: "Тон (+0Hz)"
+                        text: root.cfgGet("tts", "pitch", "+0Hz")
                         color: theme.textPrimary
                     }
                     TextField {
                         id: samplePath
+                        Layout.columnSpan: 2
                         Layout.fillWidth: true
                         placeholderText: "Сэмпл голоса (voice_samples/jarvis.wav)"
                         text: root.cfgGet("tts", "voice_sample_path", "voice_samples/jarvis.wav")
@@ -273,6 +290,13 @@ ScrollView {
                         value: root.cfgGet("voice", "vad_silence_seconds", 0.6)
                         Material.accent: theme.accent
                     }
+                }
+
+                CheckBox {
+                    id: announceMsgToggle
+                    text: "Автоматически озвучивать новые входящие сообщения из мессенджеров (Telegram, Discord, WhatsApp, VK)"
+                    checked: root.cfgGet("messengers", "announce_incoming", true)
+                    Material.accent: theme.accent
                 }
 
                 RowLayout {

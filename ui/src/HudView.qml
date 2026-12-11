@@ -180,7 +180,96 @@ Item {
                     elide: Text.ElideRight
                 }
 
+                // Latest J.A.R.V.I.S. Answer Preview (readable alongside spoken voice)
+                Rectangle {
+                    readonly property string latestReply: {
+                        const list = jarvis.transcript || []
+                        for (let i = list.length - 1; i >= 0; --i) {
+                            if (list[i] && list[i].role === "assistant" && list[i].text)
+                                return String(list[i].text)
+                        }
+                        return ""
+                    }
+                    visible: latestReply.length > 0
+                    Layout.fillWidth: true
+                    Layout.maximumWidth: 640
+                    Layout.alignment: Qt.AlignHCenter
+                    implicitHeight: replyTxt.implicitHeight + 18
+                    radius: Math.min(10, theme.radius)
+                    color: theme.bgCardAlt
+                    border.color: theme.border
+                    border.width: 1
+
+                    Text {
+                        id: replyTxt
+                        anchors.fill: parent
+                        anchors.margins: 9
+                        text: parent.latestReply
+                        textFormat: Text.PlainText
+                        color: theme.textSecondary
+                        font.pixelSize: 12
+                        horizontalAlignment: Text.AlignHCenter
+                        wrapMode: Text.WordWrap
+                        maximumLineCount: 4
+                        elide: Text.ElideRight
+                    }
+                }
+
                 Item { Layout.fillHeight: true }
+
+                // Quick Text Command / Question Input Bar
+                RowLayout {
+                    Layout.fillWidth: true
+                    Layout.maximumWidth: 640
+                    Layout.alignment: Qt.AlignHCenter
+                    spacing: 8
+
+                    TextField {
+                        id: quickAskInput
+                        Layout.fillWidth: true
+                        placeholderText: "Спросите Джарвиса или введите команду (Enter — выполнить и озвучить)..."
+                        color: theme.textPrimary
+                        onAccepted: {
+                            if (text.trim().length > 0) {
+                                jarvis.sendText(text.trim(), true)
+                                text = ""
+                            }
+                        }
+                    }
+
+                    Button {
+                        text: "Отправить"
+                        Material.background: theme.bgCardAlt
+                        Material.foreground: theme.accent
+                        Material.roundedScale: Math.min(8, theme.radius)
+                        onClicked: {
+                            if (quickAskInput.text.trim().length > 0) {
+                                jarvis.sendText(quickAskInput.text.trim(), true)
+                                quickAskInput.text = ""
+                            }
+                        }
+                    }
+                }
+
+                // System PipeWire Mic Muted Warning Banner
+                Rectangle {
+                    visible: jarvis.telemetry && jarvis.telemetry.sys_mic_muted === true
+                    Layout.fillWidth: true
+                    Layout.maximumWidth: 640
+                    Layout.alignment: Qt.AlignHCenter
+                    implicitHeight: 34
+                    radius: Math.min(8, theme.radius)
+                    color: "#3A1B1E"
+                    border.color: theme.danger
+                    border.width: 1
+                    Text {
+                        anchors.centerIn: parent
+                        text: "⚠ Системный микрофон выключен (MUTED) — нажмите «Говорить» или Super+Alt+J для авто-включения"
+                        color: "#FFD4D8"
+                        font.pixelSize: 11
+                        font.bold: true
+                    }
+                }
 
                 // Subtle Minimal Bottom Controls
                 RowLayout {
@@ -197,6 +286,16 @@ Item {
                     }
 
                     Button {
+                        visible: jarvis.daemonState === "thinking" || jarvis.daemonState === "speaking" || jarvis.daemonState === "listening"
+                        text: "Прервать (Esc)"
+                        highlighted: true
+                        Material.background: theme.danger
+                        Material.foreground: "#FFFFFF"
+                        Material.roundedScale: Math.min(8, theme.radius)
+                        onClicked: jarvis.abortTask(true)
+                    }
+
+                    Button {
                         text: jarvis.micMuted ? "Микр. выкл" : "Микр. вкл"
                         flat: true
                         Material.foreground: jarvis.micMuted ? theme.danger : theme.textSecondary
@@ -208,6 +307,13 @@ Item {
                         flat: true
                         Material.foreground: theme.textSecondary
                         onClicked: jarvis.stopSpeaking()
+                    }
+
+                    Button {
+                        text: "Новый диалог"
+                        flat: true
+                        Material.foreground: theme.textSecondary
+                        onClicked: jarvis.clearContext()
                     }
                 }
             }

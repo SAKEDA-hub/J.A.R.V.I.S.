@@ -16,8 +16,9 @@ from jarvis.router.tier2_heavy import Tier2HeavyEngine
 from jarvis.safety.guard import SafetyGuard
 
 _QUESTION_START_RE = re.compile(
-    r"^(?:как\s+|почему\s+|зачем\s+|что\s+такое\s+|объясни\b|расскажи\b|подскажи\s+как\b|"
-    r"how\s+to\b|how\s+do\b|why\b|what\s+is\b|explain\b)",
+    r"^(?:как\s+|почему\s+|зачем\s+|что\s+|кто\s+|где\s+|когда\s+|сколько\s+|какой\s+|какая\s+|какие\s+|"
+    r"можно\s+ли\b|объясни\b|расскажи\b|подскажи\b|"
+    r"how\s+to\b|how\s+do\b|why\b|what\b|who\b|where\b|when\b|explain\b|tell\s+me\b)",
     re.IGNORECASE | re.UNICODE,
 )
 
@@ -99,14 +100,6 @@ class ModelRouter:
                     pending.action_name, pending.category, "confirm", "expired", pending.details
                 )
             else:
-                if self._safety.matches_confirm_phrase(cleaned):
-                    await self._state.set_pending_confirmation(None)
-                    result = await pending.callback()
-                    return RouteResponse(
-                        reply=f"Подтверждение принято, {title}. {result}",
-                        tier="SAFETY",
-                        latency_ms=int((time.perf_counter() - start) * 1000),
-                    )
                 if self._safety.matches_cancel_phrase(cleaned):
                     await self._state.set_pending_confirmation(None)
                     self._safety.record_audit(
@@ -114,6 +107,14 @@ class ModelRouter:
                     )
                     return RouteResponse(
                         reply=f"Действие отменено, {title}.",
+                        tier="SAFETY",
+                        latency_ms=int((time.perf_counter() - start) * 1000),
+                    )
+                if self._safety.matches_confirm_phrase(cleaned):
+                    await self._state.set_pending_confirmation(None)
+                    result = await pending.callback()
+                    return RouteResponse(
+                        reply=f"Подтверждение принято, {title}. {result}",
                         tier="SAFETY",
                         latency_ms=int((time.perf_counter() - start) * 1000),
                     )

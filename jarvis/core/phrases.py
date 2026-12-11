@@ -65,39 +65,66 @@ PHRASES: dict[str, tuple[str, ...]] = {
 
 TOOL_TO_CATEGORY: dict[str, str] = {
     "launch_app": "app_launch",
+    "open_in_editor": "app_launch",
     "open_url": "app_launch",
     "hyprland_action": "window",
+    "focus_window": "window",
     "type_text": "typing",
+    "click_and_type": "typing",
     "press_keys": "action_done",
     "mouse_action": "mouse",
     "click_on_screen": "mouse",
     "control_volume": "media",
     "control_brightness": "media",
     "control_media": "media",
+    "toggle_nightlight": "media",
+    "take_screenshot": "action_done",
+    "set_clipboard": "action_done",
+    "set_timer": "action_done",
     "system_power": "power_other",
     "run_shell": "action_done",
     "write_file": "action_done",
+    "edit_file": "action_done",
     "delete_path": "action_done",
     "git_operation": "action_done",
 }
 
 # Safe, non-informational device tools that execute directly without needing a 2nd LLM summary
 # or carrying SafetyGuard confirmation risk on normal use.
-# NOTE: run_shell, delete_path, write_file, system_power, and click_on_screen are intentionally
-# excluded so shell outputs are never discarded and confirmation/vision flows stay accurate.
+# NOTE: run_shell, delete_path, write_file, edit_file, system_power, click_on_screen, and
+# click_and_type are intentionally excluded so outputs/errors/confirmations stay accurate.
 INSTANT_ACTION_TOOLS: frozenset[str] = frozenset(
     {
         "launch_app",
+        "open_in_editor",
         "open_url",
         "hyprland_action",
+        "focus_window",
         "type_text",
         "press_keys",
         "mouse_action",
         "control_volume",
         "control_brightness",
         "control_media",
+        "toggle_nightlight",
     }
 )
+
+
+def core_precache_phrases(title: str = "сэр") -> list[str]:
+    """Return a compact high-frequency phrase set for rate-limited cloud TTS prewarming."""
+    picks = [
+        PHRASES["wake"][0],
+        PHRASES["wake"][1],
+        PHRASES["wake"][2],
+        PHRASES["action_done"][0],
+        PHRASES["action_done"][5],
+        PHRASES["app_launch"][0],
+        PHRASES["window"][0],
+        PHRASES["media"][0],
+        PHRASES["typing"][0],
+    ]
+    return [_apply_title(p, title) for p in picks]
 
 
 def _apply_title(phrase: str, title: str) -> str:

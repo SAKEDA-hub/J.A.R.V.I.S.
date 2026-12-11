@@ -15,16 +15,21 @@ import websockets
 
 from jarvis.core.config_manager import ConfigManager, atomic_write_text
 from jarvis.core.persona import PersonaEngine
-from jarvis.core.phrases import all_precache_phrases, pick_phrase
+from jarvis.core.phrases import all_precache_phrases, core_precache_phrases, pick_phrase
 from jarvis.core.state import BackgroundTaskRecord, JarvisState, RuntimeState
 from jarvis.router.model_router import ModelRouter
 from jarvis.router.tier0_rules import Tier0Rules
 from jarvis.router.tier1_fast import Tier1FastBrain
 from jarvis.router.tier2_heavy import Tier2HeavyEngine
 from jarvis.safety.guard import SafetyGuard
-from jarvis.tools import system_tools, telemetry_tools
+from jarvis.tools import dev_tools, messenger_tools, system_tools, telemetry_tools
 from jarvis.tools.registry import ToolRegistry
-from jarvis.tts_stt.audio_io import AudioIO, list_input_devices
+from jarvis.tts_stt.audio_io import (
+    AudioIO,
+    is_system_mic_muted,
+    list_input_devices,
+    unmute_system_mic,
+)
 from jarvis.tts_stt.stt import STTEngine
 from jarvis.tts_stt.tts import TTSEngine
 from jarvis.tts_stt.wake_word import WakeWordListener
@@ -47,11 +52,26 @@ class JarvisDaemon:
         self.stt = STTEngine(self.cfg)
         self.tts = TTSEngine(self.cfg, self.audio, on_error=self._on_tts_error)
 
-        self.tools = ToolRegistry(self.cfg, self.safety, self.state)
+        self.messenger_inbox = messenger_tools.MessengerInbox()
+        self.messenger_monitor = messenger_tools.MessengerMonitor(
+            self.messenger_inbox, on_incoming=self._on_incoming_message
+        )
+
+        self.tools = ToolRegistry(
+            self.cfg,
+            self.safety,
+            self.state,
+            messenger_inbox=self.messenger_inbox,
+        )
         self.tier0 = Tier0Rules(self.cfg, self.tools)
         self.tier1 = Tier1FastBrain(self.cfg, self.persona, self.tools)
         self.tier2 = Tier2HeavyEngine(self.cfg, self.state, on_task_finished=self._on_tier2_finished)
         self.tools.set_delegate_heavy(self.tier2.launch)
+        self.tools.set_schedule_timer(self._schedule_timer)
+        self.tools.set_daemon_controls(
+            on_abort=self._tool_abort_current,
+            on_shutdown=self._tool_shutdown_daemon,
+        )
 
         self.router = ModelRouter(
             self.cfg, self.safety, self.state, self.tier0, self.tier1, self.tier2
@@ -72,6 +92,12 @@ class JarvisDaemon:
         self._ipc_server: asyncio.AbstractServer | None = None
         self._ws_server: Any = None
         self._bg_loops: list[asyncio.Task[Any]] = []
+        self._timer_tasks: set[asyncio.Task[Any]] = set()
+        self._active_cmd_task: asyncio.Task[Any] | None = None
+        self._active_voice_task: asyncio.Task[Any] | None = None
+        self._pending_announcements: list[str] = []
+        self._location_label: str = ""
+        self._sys_mic_muted: bool = False
         self._ipc_path = self.cfg.ipc_socket_path()
         self._island_state_path = self._ipc_path.parent / "jarvis-island.json"
         self._last_reply: str = ""
@@ -93,13 +119,19 @@ class JarvisDaemon:
                 "state": self.state.state.value if alive else "offline",
                 "drop_down": drop_down,
                 "status": self.state.status_message[:140] if alive else "Ядро остановлено",
-                "last_reply": self._last_reply[:160],
+                "last_reply": self._last_reply[:280],
                 "wake_word": bool(self.state.wake_word_active),
                 "mic_muted": bool(self.state.mic_muted),
+                "sys_mic_muted": bool(self._sys_mic_muted),
                 "audio_level": round(float(self.state.audio_level), 3),
                 "pending": (
                     {"description": pending.description[:140], "id": pending.id}
                     if (alive and pending is not None)
+                    else None
+                ),
+                "last_message": (
+                    self.messenger_inbox.latest().to_dict()
+                    if (alive and self.messenger_inbox.latest() is not None)
                     else None
                 ),
                 "done_at": self._done_at_ms,
@@ -183,9 +215,11 @@ class JarvisDaemon:
             asyncio.create_task(self._confirmation_watcher_loop()),
         ]
         if self._enable_audio_loops:
+            self._bg_loops.append(asyncio.create_task(self._location_loop()))
             if self.stt.has_local_whisper():
                 self._bg_loops.append(asyncio.create_task(self._preload_local_stt()))
             self._bg_loops.append(asyncio.create_task(self._prewarm_tts_cache()))
+            self.messenger_monitor.start()
             self.wake_listener.start()
 
         idle_msg = (
@@ -196,10 +230,59 @@ class JarvisDaemon:
         await self.state.set_state(JarvisState.IDLE, idle_msg)
         self._write_island_state(alive=True)
 
+    async def _location_loop(self) -> None:
+        while not self._stop_event.is_set():
+            try:
+                loc = await dev_tools.resolve_user_location(self.cfg.config.get("location"))
+                label = dev_tools.format_location_label(loc)
+                if label:
+                    self._location_label = label
+            except Exception:
+                pass
+            await asyncio.sleep(1800.0)
+
+    async def _schedule_timer(self, seconds: int, label: str) -> str:
+        title = str(self.cfg.config.get("persona", {}).get("user_title", "сэр"))
+
+        async def _timer_worker() -> None:
+            try:
+                await asyncio.sleep(seconds)
+                sfx = bool(self.cfg.config.get("general", {}).get("sound_effects", True))
+                notify = bool(self.cfg.config.get("general", {}).get("desktop_notifications", True))
+                msg = (
+                    f"Время вышло, {title}: {label}."
+                    if label and label.lower() != "таймер"
+                    else f"Таймер завершён, {title}."
+                )
+                await self.audio.play_chime("done", enabled=sfx)
+                await system_tools.send_desktop_notification("J.A.R.V.I.S. — Напоминание", msg, enabled=notify)
+                await self.state.add_transcript("assistant", msg, tier="L0")
+                if self._enable_audio_loops:
+                    await self._speak_if_idle(msg)
+            except asyncio.CancelledError:
+                return
+
+        task = asyncio.create_task(_timer_worker())
+        self._timer_tasks.add(task)
+        task.add_done_callback(self._timer_tasks.discard)
+
+        if seconds >= 3600:
+            h, rem = divmod(seconds, 3600)
+            m = rem // 60
+            dur_str = f"{h} ч {m} мин" if m else f"{h} ч"
+        elif seconds >= 60:
+            m, s = divmod(seconds, 60)
+            dur_str = f"{m} мин {s} сек" if s else f"{m} мин"
+        else:
+            dur_str = f"{seconds} сек"
+        return f"Таймер «{label}» поставлен на {dur_str}, {title}."
+
     async def _prewarm_tts_cache(self) -> None:
         title = str(self.cfg.config.get("persona", {}).get("user_title", "сэр"))
+        provider = str(self.cfg.config.get("tts", {}).get("provider", "edge_tts")).lower()
+        phrases = core_precache_phrases(title=title) if provider == "gemini_tts" else all_precache_phrases(title=title)
         try:
-            warmed = await self.tts.prewarm_cache(all_precache_phrases(title=title))
+            warmed = await self.tts.prewarm_cache(phrases)
             if warmed:
                 await self.state.add_log("INFO", "tts", f"Кэш быстрых фраз J.A.R.V.I.S. прогрет ({warmed} фраз).")
         except Exception as exc:
@@ -213,14 +296,104 @@ class JarvisDaemon:
         except Exception as exc:
             await self.state.add_log("WARN", "voice", f"Не удалось заранее загрузить Whisper: {exc}")
 
+    async def _on_incoming_message(self, msg: messenger_tools.IncomingMessage) -> None:
+        """React to a real-time D-Bus messenger notification: store context and speak aloud."""
+        title = str(self.cfg.config.get("persona", {}).get("user_title", "сэр"))
+        alert = self.messenger_inbox.format_speech_alert(msg, title=title)
+        self.state.telemetry["last_message"] = msg.to_dict()
+        await self.state.add_log("INFO", "messenger", f"[{msg.messenger}] {msg.sender}: {msg.text[:120]}")
+        await self.state.add_transcript("assistant", alert, tier="MSG")
+        self._last_reply = alert
+        self._done_at_ms = int(time.time() * 1000)
+        self._write_island_state(alive=True)
+
+        announce = bool(self.cfg.config.get("messengers", {}).get("announce_incoming", True))
+        if not announce or not self._enable_audio_loops:
+            return
+
+        if self._voice_lock.locked() or self._cmd_lock.locked() or self.state.state != JarvisState.IDLE:
+            # Queue up to 2 incoming message announcements so we speak right after current task
+            self._pending_announcements.append(alert)
+            if len(self._pending_announcements) > 2:
+                self._pending_announcements = self._pending_announcements[-2:]
+            return
+
+        sfx = bool(self.cfg.config.get("general", {}).get("sound_effects", True))
+        await self.audio.play_chime("done", enabled=sfx)
+        await self._speak_if_idle(alert)
+
+    async def _drain_pending_announcements(self) -> None:
+        if not self._pending_announcements or not self._enable_audio_loops:
+            return
+        if self.state.pending_confirmation is not None or self._cmd_lock.locked():
+            return
+        while self._pending_announcements and not self._stop_event.is_set():
+            alert = self._pending_announcements.pop(0)
+            await self._speak_if_idle(alert)
+
+    async def _tool_abort_current(self) -> str:
+        await self.abort_current_task(cancel_background=False, reason="Остановлено.")
+        return "Остановлено."
+
+    async def _tool_shutdown_daemon(self) -> str:
+        title = str(self.cfg.config.get("persona", {}).get("user_title", "сэр"))
+        asyncio.get_running_loop().call_later(1.2, self._stop_event.set)
+        return f"Отключаюсь, {title}. До связи."
+
+    async def abort_current_task(
+        self,
+        *,
+        cancel_background: bool = False,
+        reason: str = "Задача прервана, сэр.",
+    ) -> dict[str, Any]:
+        """Immediately interrupt any in-progress command, voice turn, playback, or confirmation."""
+        cancelled_any = False
+        self._waking_to_listen = False
+        self._pending_announcements.clear()
+        self.audio.request_stop_recording()
+        await self.audio.stop_playback(bump_cancel=True)
+
+        cur_task = asyncio.current_task()
+        for t in (self._active_cmd_task, self._active_voice_task):
+            if t is not None and t is not cur_task and not t.done():
+                t.cancel()
+                cancelled_any = True
+
+        if self.state.pending_confirmation is not None:
+            p = self.state.pending_confirmation
+            self.safety.record_audit(p.action_name, p.category, "confirm", "aborted", p.details)
+            await self.state.set_pending_confirmation(None)
+            cancelled_any = True
+
+        if cancel_background:
+            for tid in list(self.state.task_handles.keys()):
+                if await self.tier2.cancel_task(tid):
+                    cancelled_any = True
+
+        # Ensure no virtual mouse button remains pressed if a drag was interrupted
+        system_tools.close_virtual_mouse()
+
+        await self.state.add_log("WARN", "core", f"Прервано пользователем ({reason})")
+        await self.state.set_state(JarvisState.IDLE, reason)
+        self._write_island_state(alive=True)
+        return {"ok": True, "aborted": cancelled_any, "message": reason}
+
     async def stop(self) -> None:
         self._stop_event.set()
         self.state.unsubscribe(self._island_event_bridge)
         self._write_island_state(alive=False)
+        for t in (self._active_cmd_task, self._active_voice_task):
+            if t is not None and not t.done():
+                t.cancel()
+        await self.messenger_monitor.stop()
         await self.wake_listener.stop()
-        await self.audio.stop_playback()
+        await self.audio.stop_playback(bump_cancel=True)
+        await self.tts.aclose()
         await self.stt.aclose()
         await self.tier1.aclose()
+        system_tools.close_virtual_mouse()
+        for task in list(self._timer_tasks):
+            task.cancel()
         for task in self._bg_loops:
             task.cancel()
         if self._ipc_server:
@@ -247,6 +420,16 @@ class JarvisDaemon:
         while not self._stop_event.is_set():
             try:
                 data = await telemetry_tools.collect_telemetry()
+                if self._location_label:
+                    data["location"] = self._location_label
+                latest_msg = self.messenger_inbox.latest()
+                if latest_msg is not None:
+                    data["last_message"] = latest_msg.to_dict()
+                sys_muted = await is_system_mic_muted()
+                data["sys_mic_muted"] = sys_muted
+                if sys_muted != self._sys_mic_muted:
+                    self._sys_mic_muted = sys_muted
+                    self._write_island_state(alive=True)
                 await self.state.set_telemetry(data)
             except Exception:
                 pass
@@ -332,57 +515,70 @@ class JarvisDaemon:
                 self._write_island_state(alive=True)
 
     async def trigger_voice_capture(self, play_chime: bool = True) -> dict[str, Any]:
-        """Start Push-to-Talk voice recording -> STT -> Router -> TTS."""
+        """Start Push-to-Talk voice recording (with instant barge-in if busy) -> STT -> Router -> TTS."""
         if self.state.state == JarvisState.LISTENING:
             self.audio.request_stop_recording()
             return {"ok": True, "message": "Останавливаю запись..."}
 
-        if self._voice_lock.locked():
-            return {"ok": False, "message": "Джарвис уже обрабатывает команду."}
+        # Barge-in: pressing PTT while thinking or speaking immediately aborts current work and listens!
+        if self._voice_lock.locked() or self.state.state in (JarvisState.THINKING, JarvisState.SPEAKING):
+            await self.abort_current_task(cancel_background=False, reason="Слушаю новую команду...")
+            await asyncio.sleep(0.05)
+
+        if await unmute_system_mic():
+            self._sys_mic_muted = False
+            await self.state.add_log("INFO", "voice", "Системный микрофон PipeWire был заглушён — включил автоматически.")
 
         # Transition immediately so WakeWordListener pauses before the pipeline starts
         await self.state.set_state(JarvisState.LISTENING, "Слушаю вас, сэр...")
-        asyncio.create_task(self._voice_turn_pipeline(play_chime=play_chime))
+        self._active_voice_task = asyncio.create_task(self._voice_turn_pipeline(play_chime=play_chime))
         return {"ok": True, "message": "Слушаю, сэр."}
 
     async def _voice_turn_pipeline(self, play_chime: bool = True) -> None:
-        async with self._voice_lock:
-            sfx = bool(self.cfg.config.get("general", {}).get("sound_effects", True))
-            voice_cfg = self.cfg.config.get("voice", {})
-            await self.audio.stop_playback()
-            if play_chime:
-                await self.audio.play_chime("wake", enabled=sfx)
-            await self.state.set_state(JarvisState.LISTENING, "Слушаю вас, сэр...")
+        try:
+            async with self._voice_lock:
+                sfx = bool(self.cfg.config.get("general", {}).get("sound_effects", True))
+                voice_cfg = self.cfg.config.get("voice", {})
+                await self.audio.stop_playback(bump_cancel=False)
+                if play_chime:
+                    await self.audio.play_chime("wake", enabled=sfx)
+                await self.state.set_state(JarvisState.LISTENING, "Слушаю вас, сэр...")
 
-            try:
-                wav_bytes = await self.audio.record_utterance(
-                    device=str(voice_cfg.get("input_device", "default")),
-                    vad_threshold=float(voice_cfg.get("vad_energy_threshold", 0.014)),
-                    silence_seconds=float(voice_cfg.get("vad_silence_seconds", 0.55)),
-                    max_seconds=float(voice_cfg.get("max_record_seconds", 15.0)),
-                    on_level=self.state.set_audio_level,
-                )
-                self._waking_to_listen = False
-                if not wav_bytes:
+                try:
+                    wav_bytes = await self.audio.record_utterance(
+                        device=str(voice_cfg.get("input_device", "default")),
+                        vad_threshold=float(voice_cfg.get("vad_energy_threshold", 0.008)),
+                        silence_seconds=float(voice_cfg.get("vad_silence_seconds", 0.65)),
+                        max_seconds=float(voice_cfg.get("max_record_seconds", 20.0)),
+                        on_level=self.state.set_audio_level,
+                    )
+                    self._waking_to_listen = False
+                    if not wav_bytes:
+                        await self.state.set_state(JarvisState.IDLE, self._idle_status_text())
+                        return
+
+                    await self.state.set_state(JarvisState.THINKING, "Распознаю речь...")
+                    text = await self.stt.transcribe(wav_bytes)
+                    if not text:
+                        await self.state.set_state(JarvisState.IDLE, self._idle_status_text())
+                        return
+                except asyncio.CancelledError:
+                    self._waking_to_listen = False
+                    raise
+                except Exception as exc:
+                    self._waking_to_listen = False
+                    safe_err = _sanitize_error(exc)
+                    await self.state.add_log("ERROR", "voice", safe_err)
+                    await self.state.add_transcript("assistant", f"Голосовой ввод недоступен: {safe_err}", tier="ERROR")
+                    await self.state.set_state(JarvisState.ERROR, f"Ошибка голоса: {safe_err}")
+                    await asyncio.sleep(1.5)
                     await self.state.set_state(JarvisState.IDLE, self._idle_status_text())
                     return
 
-                await self.state.set_state(JarvisState.THINKING, "Распознаю речь...")
-                text = await self.stt.transcribe(wav_bytes)
-                if not text:
-                    await self.state.set_state(JarvisState.IDLE, self._idle_status_text())
-                    return
-            except Exception as exc:
-                self._waking_to_listen = False
-                safe_err = _sanitize_error(exc)
-                await self.state.add_log("ERROR", "voice", safe_err)
-                await self.state.add_transcript("assistant", f"Голосовой ввод недоступен: {safe_err}", tier="ERROR")
-                await self.state.set_state(JarvisState.ERROR, f"Ошибка голоса: {safe_err}")
-                await asyncio.sleep(1.5)
-                await self.state.set_state(JarvisState.IDLE, self._idle_status_text())
-                return
-
-        await self.process_text_command(text, speak=True)
+            await self.process_text_command(text, speak=True)
+        except asyncio.CancelledError:
+            self._waking_to_listen = False
+            return
 
     async def process_text_command(self, text: str, speak: bool = True) -> dict[str, Any]:
         cleaned = text.strip()
@@ -390,7 +586,19 @@ class JarvisDaemon:
             return {"ok": False, "reply": ""}
 
         async with self._cmd_lock:
-            return await self._process_text_command_locked(cleaned, speak=speak)
+            task = asyncio.create_task(self._process_text_command_locked(cleaned, speak=speak))
+            self._active_cmd_task = task
+            try:
+                return await task
+            except asyncio.CancelledError:
+                await self.audio.stop_playback(bump_cancel=True)
+                await self.state.set_state(JarvisState.IDLE, "Задача прервана, сэр.")
+                return {"ok": False, "aborted": True, "reply": "Задача прервана, сэр."}
+            finally:
+                if self._active_cmd_task is task:
+                    self._active_cmd_task = None
+                if not self._stop_event.is_set() and self._pending_announcements:
+                    asyncio.create_task(self._drain_pending_announcements())
 
     async def _process_text_command_locked(self, cleaned: str, speak: bool = True) -> dict[str, Any]:
 
@@ -443,6 +651,15 @@ class JarvisDaemon:
             if early_speak_task is not None:
                 await early_speak_task
             await self._speak_if_idle(res.reply)
+            # Refresh confirmation deadline AFTER TTS finishes asking the question
+            if res.requires_confirmation and self.state.pending_confirmation is not None:
+                timeout = float(
+                    self.cfg.permissions.get("security", {}).get("confirmation_timeout_seconds", 40)
+                )
+                self.state.pending_confirmation.expires_at = time.time() + timeout
+                # If hands-free wake listener is disabled, open one listening window automatically
+                if not self.state.wake_word_active and not self.state.mic_muted:
+                    asyncio.create_task(self._voice_turn_pipeline(play_chime=False))
         else:
             target = (
                 JarvisState.AWAITING_CONFIRMATION
@@ -498,9 +715,14 @@ class JarvisDaemon:
             return {"type": "ack", "ok": True, "wake_word_active": self.state.wake_word_active}
 
         if cmd == "stop_speaking":
-            await self.audio.stop_playback()
+            await self.audio.stop_playback(bump_cancel=True)
             await self.state.set_state(JarvisState.IDLE, "Озвучка остановлена.")
             return {"type": "ack", "ok": True}
+
+        if cmd in ("abort_task", "abort"):
+            cancel_bg = bool(req.get("cancel_background", False))
+            res = await self.abort_current_task(cancel_background=cancel_bg)
+            return {"type": "ack", **res}
 
         if cmd == "clear_context":
             self.persona.clear()
@@ -559,7 +781,8 @@ class JarvisDaemon:
             return {"type": "ack", "ok": ok}
 
         if cmd == "shutdown_daemon":
-            asyncio.get_running_loop().call_later(0.1, self._stop_event.set)
+            await self.abort_current_task(cancel_background=True, reason="Останавливаю Jarvis Core...")
+            asyncio.get_running_loop().call_later(0.08, self._stop_event.set)
             return {"type": "ack", "ok": True, "message": "Останавливаю Jarvis Core..."}
 
         return {"type": "error", "ok": False, "message": f"Unknown command: {cmd}"}
@@ -576,6 +799,23 @@ class JarvisDaemon:
                 await writer.drain()
 
         self.state.subscribe(_send)
+        in_flight: set[asyncio.Task[Any]] = set()
+
+        async def _dispatch_and_reply(request: dict[str, Any]) -> None:
+            req_id = request.get("req_id")
+            try:
+                resp = await self.handle_command(request)
+            except asyncio.CancelledError:
+                resp = {"type": "reply", "ok": False, "aborted": True, "reply": "Задача прервана, сэр."}
+            except Exception as exc:
+                resp = {"type": "error", "ok": False, "message": _sanitize_error(exc)}
+            if req_id is not None:
+                resp["req_id"] = req_id
+            try:
+                await _send(resp)
+            except Exception:
+                pass
+
         try:
             await _send(self.full_snapshot())
             while True:
@@ -587,14 +827,20 @@ class JarvisDaemon:
                 except json.JSONDecodeError:
                     await _send({"type": "error", "ok": False, "message": "Malformed JSON"})
                     continue
-                req_id = req.get("req_id")
-                resp = await self.handle_command(req)
-                if req_id is not None:
-                    resp["req_id"] = req_id
-                await _send(resp)
+                cmd_name = str(req.get("cmd", "")).lower()
+                if cmd_name in ("ask", "confirm_pending", "cancel_pending"):
+                    # Run long commands concurrently so abort_task / shutdown_daemon on the same socket never block!
+                    t = asyncio.create_task(_dispatch_and_reply(req))
+                    in_flight.add(t)
+                    t.add_done_callback(in_flight.discard)
+                else:
+                    await _dispatch_and_reply(req)
         except (ConnectionResetError, BrokenPipeError):
             pass
         finally:
+            for t in list(in_flight):
+                if not t.done():
+                    t.cancel()
             self.state.unsubscribe(_send)
             writer.close()
             try:

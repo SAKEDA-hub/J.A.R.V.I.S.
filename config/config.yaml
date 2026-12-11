@@ -8,10 +8,15 @@ general:
   context_idle_timeout_minutes: 12
   desktop_notifications: true
   sound_effects: true
+location:
+  auto_detect: true
+  city: ''
+  region: ''
+  district: ''
 persona:
   user_title: сэр
   sarcasm_level: 35
-  brevity: ultra_short
+  brevity: concise
   custom_system_prompt: ''
 voice:
   wake_word_enabled: true
@@ -22,16 +27,22 @@ voice:
   wake_word_engine: auto
   wake_sensitivity: 0.55
   input_device: default
-  vad_silence_seconds: 0.55
-  vad_energy_threshold: 0.014
-  max_record_seconds: 15
+  vad_silence_seconds: 0.65
+  vad_energy_threshold: 0.008
+  max_record_seconds: 20
+messengers:
+  announce_incoming: true
+  default_messenger: telegram
 stt:
   provider: auto
-  whisper_model: tiny
+  whisper_model: base
   whisper_compute_type: int8
   language: ru
 tts:
   provider: edge_tts
+  gemini_model: gemini-3.8-flash-tts
+  gemini_voice: Charon
+  voice_enhance: false
   edge_voice_ru: ru-RU-DmitryNeural
   edge_voice_en: en-GB-RyanNeural
   rate: +0%
@@ -43,7 +54,7 @@ tts:
 router:
   tier0_enabled: true
   tier1_provider: gemini
-  tier1_model: gemini-3.1-flash-lite
+  tier1_model: gemini-flash-lite-latest
   tier2_provider: opencode_cli
   tier2_model: gemini-3.8-flash
   opencode_workspace: ''

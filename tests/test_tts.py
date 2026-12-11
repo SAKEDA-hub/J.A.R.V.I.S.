@@ -67,3 +67,43 @@ async def test_tts_reports_error_when_all_attempts_fail(tmp_path: Path, monkeypa
     assert len(errors) == 1
     assert "edge_tts" in errors[0]
     audio.play_file.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_edge_tts_uses_ipv4_connector_and_no_unwanted_piper_fallback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import socket
+
+    cfg = ConfigManager(root_dir=tmp_path)
+    # Even if a Piper model file sits in models/piper/, empty piper_model_path disables auto-fallback
+    local_piper = tmp_path / "models" / "piper" / "ru_RU-dmitri-medium.onnx"
+    local_piper.parent.mkdir(parents=True, exist_ok=True)
+    local_piper.write_bytes(b"FAKE_ONNX")
+    cfg.save_config_patch({"tts": {"provider": "edge_tts", "piper_model_path": "", "voice_enhance": False}})
+
+    audio = AsyncMock()
+    audio.cancel_generation = 0
+    tts = TTSEngine(cfg, audio)
+    assert tts.has_local_piper() is False
+
+    captured_kwargs: dict[str, object] = {}
+
+    class InspectCommunicate:
+        def __init__(self, text: str, **kwargs: object) -> None:
+            captured_kwargs.update(kwargs)
+
+        async def save(self, out_path: str) -> None:
+            Path(out_path).write_bytes(b"ORIGINAL_DMITRY_MP3")
+
+    monkeypatch.setattr("jarvis.tts_stt.tts.edge_tts.Communicate", InspectCommunicate)
+
+    try:
+        await tts.speak("Старый голос возвращён, сэр.")
+        connector = captured_kwargs.get("connector")
+        assert connector is not None
+        assert getattr(connector, "_family", None) == socket.AF_INET
+        assert audio.voice_enhance is False
+        audio.play_file.assert_awaited_once()
+    finally:
+        await tts.aclose()

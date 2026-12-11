@@ -18,6 +18,7 @@ Item {
   property string lastReply: ""
   property bool wakeWord: true
   property bool micMuted: false
+  property bool sysMicMuted: false
   property real audioLevel: 0.0
   property string pendingDescription: ""
   property string pendingId: ""
@@ -40,6 +41,7 @@ Item {
   signal actionStarted()
   signal completed(string reply)
   signal confirmationNeeded(string description)
+  signal confirmationResolved()
 
   function toggleTalk() {
     if (!alive) {
@@ -51,6 +53,8 @@ Item {
   function confirm() { Quickshell.execDetached([ctlBin, "confirm"]) }
   function cancel() { Quickshell.execDetached([ctlBin, "cancel"]) }
   function stopSpeaking() { Quickshell.execDetached([ctlBin, "quiet"]) }
+  function abortTask() { Quickshell.execDetached([ctlBin, "abort", "--all"]) }
+  function shutdownCore() { Quickshell.execDetached([ctlBin, "shutdown"]) }
   function toggleWakeWord() { Quickshell.execDetached([ctlBin, "wake"]) }
   function startCore() { Quickshell.execDetached([launcherBin, "daemon-bg"]) }
 
@@ -65,12 +69,13 @@ Item {
       var nowDrop = isAlive && (d.drop_down === true || svc.state === "listening")
       svc.dropDown = nowDrop
       svc.status = String(d.status || "").substring(0, 140)
-      svc.lastReply = String(d.last_reply || "").substring(0, 160)
+      svc.lastReply = String(d.last_reply || "").substring(0, 280)
       svc.wakeWord = d.wake_word !== false
       svc.micMuted = d.mic_muted === true
+      svc.sysMicMuted = d.sys_mic_muted === true
       svc.audioLevel = Number(d.audio_level || 0)
       var pend = d.pending
-      svc.pendingDescription = (pend && pend.description) ? String(pend.description).substring(0, 140) : ""
+      svc.pendingDescription = (pend && pend.description) ? String(pend.description).substring(0, 180) : ""
       svc.pendingId = (pend && pend.id) ? String(pend.id) : ""
       svc.doneAt = Number(d.done_at || 0)
       svc.updatedAt = Number(d.ts || Date.now())
@@ -95,8 +100,9 @@ Item {
       if (svc.hasPending && svc.pendingId !== "" && svc.pendingId !== svc._lastPendingId) {
         svc._lastPendingId = svc.pendingId
         svc.confirmationNeeded(svc.pendingDescription)
-      } else if (!svc.hasPending) {
+      } else if (!svc.hasPending && svc._lastPendingId !== "") {
         svc._lastPendingId = ""
+        svc.confirmationResolved()
       }
 
       var doneKey = String(svc.doneAt) + ":" + svc.lastReply

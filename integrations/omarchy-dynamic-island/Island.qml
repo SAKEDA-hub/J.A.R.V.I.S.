@@ -499,6 +499,11 @@ Item {
     onConfirmationNeeded: desc => {
       island.openPage("jarvis", "alert")
     }
+    onConfirmationResolved: {
+      if (island.mode === "expanded" && island.page === "jarvis" && island.openedBy === "alert") {
+        island.collapse()
+      }
+    }
   }
   AudioLevel {
     id: audioSvc
